@@ -164,8 +164,8 @@ function vClient(){
  return h+MENU.map(m=>`<h2>${m.c}</h2>`+m.i.map(([n,p])=>`<div class="row ${itemOut(n)?"off":""}"><b>${esc(n)}</b><span class="${itemOut(n)?"out":""}">${itemOut(n)?"Épuisé":F(p)}</span></div>`).join("")).join("")}
 
 function login(msg){$("#tabs").innerHTML="";$("#lo").hidden=true;$("#bar").hidden=true;
- $("#app").innerHTML=`<div class="login"><h2 class="t" style="font-size:20px;margin:0 0 12px;color:var(--go2);text-transform:none;letter-spacing:0">Connexion</h2><input type="email" id="em" placeholder="Email" autocomplete="username"><input type="password" id="pw" placeholder="Mot de passe" autocomplete="current-password"><button class="go" onclick="doLogin()">Se connecter</button><p id="lm" style="color:var(--er);font-size:14px">${esc(msg||"")}</p></div>`}
-function doLogin(){auth.signInWithEmailAndPassword($("#em").value.trim(),$("#pw").value).catch(e=>{$("#lm").textContent="Erreur : "+e.code})}
+ $("#app").innerHTML=`<div class="login"><h2 class="t" style="font-size:20px;margin:0 0 12px;color:var(--go2);text-transform:none;letter-spacing:0">Connexion</h2><input type="email" id="em" placeholder="Email" autocomplete="username"><input type="password" id="pw" placeholder="Mot de passe" autocomplete="current-password"><label class="u"><input type="checkbox" onchange="$('#pw').type=this.checked?'text':'password'"> Afficher le mot de passe</label><button class="go" onclick="doLogin()">Se connecter</button><p id="lm" style="color:var(--er);font-size:14px">${esc(msg||"")}</p></div>`}
+function doLogin(){auth.signInWithEmailAndPassword($("#em").value.trim().toLowerCase(),$("#pw").value).catch(e=>{$("#lm").textContent="Erreur : "+e.code})}
 
 function render(){
  if(CLIENT){$("#app").innerHTML=vClient();return}
@@ -194,7 +194,7 @@ else{login();auth.onAuthStateChanged(async u=>{unsubs.forEach(f=>f());unsubs=[];
  try{const s=await db.doc("staff/"+u.email).get();
   if(!s.exists){await auth.signOut();login("Ce compte n’a pas d’accès. Contactez le patron.");return}
   me={email:u.email,role:s.data().role};if(!TABS[me.role]){await auth.signOut();login("Rôle inconnu.");return}
-  tab=TABS[me.role][0][0];$("#lo").hidden=false;start();render()}catch(e){login("Connexion impossible : "+(e.code||e.message))}})}
+  tab=TABS[me.role][0][0];$("#lo").hidden=false;start();render()}catch(e){const m="Connexion impossible : "+(e.code||e.message);fetch("https://firestore.googleapis.com/",{mode:"no-cors"}).then(()=>login(m+" · serveur Google joignable (v4)")).catch(()=>login(m+" · serveur Google BLOQUÉ sur ce réseau (v4)"))}})}
 </script>
 </body>
 </html>
