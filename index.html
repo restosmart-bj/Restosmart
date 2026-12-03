@@ -73,6 +73,7 @@ const MENU=[{c:"Plats",i:[["Riz sauce tomate",1500],["Pâte rouge + poisson",200
 {c:"Desserts",i:[["Salade de fruits",700],["Beignets",500]]}];
 /* ====================== */
 firebase.initializeApp(CFG);const auth=firebase.auth(),db=firebase.firestore();
+db.settings({experimentalForceLongPolling:true,useFetchStreams:false}); // connexion plus fiable sur réseaux mobiles
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const F=n=>Number(n).toLocaleString("fr-FR")+" FCFA";
