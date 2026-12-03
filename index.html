@@ -164,7 +164,7 @@ function vClient(){
 
 function login(msg){$("#tabs").innerHTML="";$("#lo").hidden=true;$("#bar").hidden=true;
  $("#app").innerHTML=`<div class="login"><h2 class="t" style="font-size:20px;margin:0 0 12px;color:var(--go2);text-transform:none;letter-spacing:0">Connexion</h2><input type="email" id="em" placeholder="Email" autocomplete="username"><input type="password" id="pw" placeholder="Mot de passe" autocomplete="current-password"><button class="go" onclick="doLogin()">Se connecter</button><p id="lm" style="color:var(--er);font-size:14px">${esc(msg||"")}</p></div>`}
-function doLogin(){auth.signInWithEmailAndPassword($("#em").value.trim(),$("#pw").value).catch(()=>{$("#lm").textContent="Email ou mot de passe incorrect."})}
+function doLogin(){auth.signInWithEmailAndPassword($("#em").value.trim(),$("#pw").value).catch(e=>{$("#lm").textContent="Erreur : "+e.code})}
 
 function render(){
  if(CLIENT){$("#app").innerHTML=vClient();return}
