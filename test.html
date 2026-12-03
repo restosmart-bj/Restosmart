@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test de connexion</title>
+<style>
+body{font:17px/1.5 system-ui,sans-serif;background:#1c1410;color:#f7efe3;margin:0;padding:16px}
+h1{font-size:20px;color:#f0c36d}input{width:100%;padding:12px;margin:6px 0 12px;border-radius:10px;border:1px solid #47372b;background:#2a1f18;color:#f7efe3;font:inherit}
+button{width:100%;padding:14px;border:0;border-radius:12px;background:#d4a24c;color:#2a1a08;font-weight:800;font-size:16px}
+.s{padding:10px 12px;margin-top:10px;border-radius:10px;background:#2a1f18;border-left:6px solid #47372b;word-break:break-word}
+.ok{border-left-color:#6fbf84}.no{border-left-color:#ef6b57}
+</style>
+</head>
+<body>
+<h1>Test de connexion Restosmart</h1>
+<label>Email</label><input id="e" inputmode="email" autocapitalize="none" autocomplete="off">
+<label>Mot de passe (visible)</label><input id="p" autocapitalize="none" autocomplete="off">
+<button onclick="go()">Lancer le test</button>
+<div id="o"></div>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+const CFG={apiKey:"AIzaSyDbiXzmGQiVE6D17EljS0cBuaMnfsN4kpI",authDomain:"restosmart-18797.firebaseapp.com",projectId:"restosmart-18797",appId:"1:701342546175:web:db06aa44428a5aec516f4ca"};
+firebase.initializeApp(CFG);const auth=firebase.auth(),db=firebase.firestore();
+db.settings({experimentalForceLongPolling:true,useFetchStreams:false});
+const o=document.getElementById("o");
+function say(t,ok){const d=document.createElement("div");d.className="s "+(ok?"ok":"no");d.textContent=t;o.appendChild(d)}
+async function go(){
+ o.innerHTML="";
+ const email=document.getElementById("e").value.trim().toLowerCase(),pw=document.getElementById("p").value;
+ say("Email utilisé : «"+email+"» ("+email.length+" caractères) · mot de passe de "+pw.length+" caractères",true);
+ try{await auth.signInWithEmailAndPassword(email,pw);say("ÉTAPE 1 réussie : email et mot de passe acceptés",true)}
+ catch(e){say("ÉTAPE 1 ÉCHEC : "+e.code+(e.code==="auth/invalid-credential"?" → email ou mot de passe différent de celui du compte Firebase":""),false);return}
+ try{const s=await db.doc("staff/"+email).get();
+  if(!s.exists){say("ÉTAPE 2 ÉCHEC : aucun document staff dont l’identifiant est «"+email+"»",false);return}
+  say("ÉTAPE 2 réussie : document staff trouvé, role = «"+s.data().role+"»",s.data().role==="boss"||s.data().role==="serveur"||s.data().role==="cuisine")}
+ catch(e){say("ÉTAPE 2 ÉCHEC : "+e.code+" "+(e.code==="permission-denied"?"→ règles Firestore ou identifiant du document":"→ réseau"),false);return}
+ say("Tout est correct : le site principal doit fonctionner avec ces valeurs.",true);
+}
+</script>
+</body>
+</html>
