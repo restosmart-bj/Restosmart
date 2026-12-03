@@ -193,7 +193,7 @@ else{login();auth.onAuthStateChanged(async u=>{unsubs.forEach(f=>f());unsubs=[];
  try{const s=await db.doc("staff/"+u.email).get();
   if(!s.exists){await auth.signOut();login("Ce compte n’a pas d’accès. Contactez le patron.");return}
   me={email:u.email,role:s.data().role};if(!TABS[me.role]){await auth.signOut();login("Rôle inconnu.");return}
-  tab=TABS[me.role][0][0];$("#lo").hidden=false;start();render()}catch(e){login("Connexion impossible. Réessayez.")}})}
+  tab=TABS[me.role][0][0];$("#lo").hidden=false;start();render()}catch(e){login("Connexion impossible : "+(e.code||e.message))}})}
 </script>
 </body>
 </html>
