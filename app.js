@@ -48,9 +48,9 @@ function sortMenu(menu) {
 }
 const norm = s => (s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase(); // "crepe" trouve "Crêpe"
 // Image de secours (aux couleurs de Saveur Express) : utilisée si le plat n'a pas de photo OU si la photo ne charge pas
-const emojiTile = cat => h("div", { class: "ph tile" }, h("span", {}, CAT_EMOJI[cat] || "🍽️"), h("small", {}, APP));
-// Image de secours = l'icône officielle RestoSmart (si le fichier manque aussi : tuile orange avec emoji)
-const tile = cat => { const i = h("img", { class: "ph", src: "icons/icon-192.png", alt: APP }); i.addEventListener("error", () => i.replaceWith(emojiTile(cat))); return i; };
+const emojiTile = cat => h("div", { class: "ph tile" }, h("span", {}, CAT_EMOJI[cat] || "🍽️"), h("small", {}, BRAND));
+// Image de secours des plats : tuile orange avec l'emoji de la catégorie (le logo reste réservé à l'accueil et à l'icône)
+const tile = emojiTile;
 function foodImg(m) {
   const u = m.photo || CAT_IMG[m.cat] || "";
   if (!/^https:\/\//.test(u)) return tile(m.cat);
@@ -248,7 +248,7 @@ async function route(user) {
   if (role === "serveur") return serveur();
   if (role === "cuisinier") return cuisine();
   if (role === "admin") return P.has("table") ? clientHome() : admin();
-  toast("Ce compte n'a pas de rôle. Contactez le patron."); signOut(auth);
+  toast(s.exists() ? "Le champ « role » de ce compte est absent ou mal écrit (espace en trop ?)." : "Aucun document « users » ne correspond à ce compte (ID différent de l'UID)."); signOut(auth);
 }
 
 // ================= SERVEUR =================
