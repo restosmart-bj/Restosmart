@@ -3,7 +3,7 @@
 // Ne mettez JAMAIS de clé admin / compte de service ici.
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
-import { getFirestore } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, getFirestore } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
 const app = initializeApp({
   apiKey: "AIzaSyDbiXzmGQiVE6D17EljS0cBuaMnfsN4kpI",
@@ -14,4 +14,8 @@ const app = initializeApp({
   appId: "1:701342546175:web:db06aa4428a5aec516f4ca"
 });
 export const auth = getAuth(app);
-export const db = getFirestore(app);
+// Cache local : le menu s'affiche tout de suite (même connexion lente) et reste lisible sans internet
+let _db;
+try { _db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) }); }
+catch (e) { _db = getFirestore(app); }
+export const db = _db;

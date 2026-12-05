@@ -10,7 +10,8 @@ const FCFA = n => new Intl.NumberFormat("fr-FR").format(n) + " FCFA";
 const ms = t => t && t.toMillis ? t.toMillis() : Date.now();
 const nice = id => id.replace("-", " ");
 const baseUrl = () => location.origin + location.pathname.replace(/index\.html$/, "");
-const BRAND = INFO.nom;
+const BRAND = INFO.nom;      // nom du restaurant : Saveur Express
+const APP = "RestoSmart";    // nom de l'appli
 let unsubs = [];
 
 // Création d'éléments SANS innerHTML : tout le texte passe par textContent (anti-XSS)
@@ -47,7 +48,9 @@ function sortMenu(menu) {
 }
 const norm = s => (s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase(); // "crepe" trouve "Crêpe"
 // Image de secours (aux couleurs de Saveur Express) : utilisée si le plat n'a pas de photo OU si la photo ne charge pas
-const tile = cat => h("div", { class: "ph tile" }, h("span", {}, CAT_EMOJI[cat] || "🍽️"), h("small", {}, BRAND));
+const emojiTile = cat => h("div", { class: "ph tile" }, h("span", {}, CAT_EMOJI[cat] || "🍽️"), h("small", {}, APP));
+// Image de secours = l'icône officielle RestoSmart (si le fichier manque aussi : tuile orange avec emoji)
+const tile = cat => { const i = h("img", { class: "ph", src: "icons/icon-192.png", alt: APP }); i.addEventListener("error", () => i.replaceWith(emojiTile(cat))); return i; };
 function foodImg(m) {
   const u = m.photo || CAT_IMG[m.cat] || "";
   if (!/^https:\/\//.test(u)) return tile(m.cat);
@@ -94,9 +97,28 @@ function browser(cart, onCart) {
   };
 }
 
+// ================= INSTALLATION (PWA) =================
+function installBox() {
+  const box = h("div", {});
+  const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+  const draw = () => {
+    box.replaceChildren();
+    if (standalone()) return;                       // déjà installée : on cache le bouton
+    if (window.deferredPrompt) box.append(h("button", { class: "btn", onclick: async () => {
+      const p = window.deferredPrompt; if (!p) return; p.prompt(); try { await p.userChoice; } catch (e) {} window.deferredPrompt = null; draw();
+    } }, "📲 Installer l'appli RestoSmart sur votre téléphone"));
+    else if (/iphone|ipad|ipod/i.test(navigator.userAgent)) box.append(h("div", { class: "card mut" }, "Sur iPhone : Cliquez sur Partager > Sur l'écran d'accueil"));
+    else if (/android/i.test(navigator.userAgent)) box.append(h("div", { class: "card mut" }, "Pour installer l'appli : menu ⋮ du navigateur > Installer l'application."));
+  };
+  draw(); addEventListener("installable", draw);
+  return box;
+}
+addEventListener("offline", () => toast("Pas de connexion, vérifiez votre connexion et réessayez."));
+
 // ================= VISITEUR (sans QR Code) : infos + menu en lecture seule =================
 function visitorHome() {
-  show(header(BRAND), h("main", {},
+  show(header(APP), h("main", {},
+    h("div", { class: "logoBox" }, h("img", { class: "logo", src: "icons/icon-192.png", alt: APP, onerror: e => { e.target.style.display = "none"; } }), h("b", {}, APP), h("small", {}, "Pour Saveur Express - Porto-Novo, Dowa")),
     h("div", { class: "banner" }, "Spécialités Africaines & Fast Food - Porto-Novo, Dowa"),
     h("div", { class: "card hero" }, h("h2", {}, INFO.nom), h("b", {}, INFO.slogan), h("div", { class: "mut" }, INFO.adresse)),
     h("a", { class: "btn", href: "tel:" + INFO.tel }, "📞 Réserver : " + INFO.telAff),
@@ -104,11 +126,12 @@ function visitorHome() {
     h("h2", {}, "Horaires"),
     h("div", { class: "card" }, INFO.horaires.map(([j, hh]) => h("div", { class: "row" }, h("span", {}, j), h("b", {}, hh)))),
     h("div", { class: "card mut" }, "Vous êtes au restaurant ? Scannez le QR Code posé sur votre table pour commander. Facebook : " + INFO.facebook),
+    installBox(),
     h("a", { class: "mut", href: "?staff" }, "Accès personnel")));
 }
 function visitorMenu() {
   const br = browser(null);
-  show(header(BRAND, h("button", { class: "btn sm dark", onclick: visitorHome }, "Retour")), h("main", {}, h("h2", {}, "Notre menu"), br.el));
+  show(header(APP, h("button", { class: "btn sm dark", onclick: visitorHome }, "Retour")), h("main", {}, h("h2", {}, "Notre menu"), br.el));
   listen(collection(db, "menu"), s => br.set(s.docs.map(d => ({ id: d.id, ...d.data() }))));
 }
 
@@ -146,7 +169,7 @@ function orderScreen(table, staffMode, back, code) {
       if (staffMode) { toast("Commande envoyée en cuisine."); back(); } else { localStorage.setItem("order_" + table, oref.id); track(table, oref.id, code); }
     } catch (e) { toast(err(e)); }
   }
-  show(header(BRAND, staffMode ? h("button", { class: "btn sm dark", onclick: back }, "Retour") : ""),
+  show(header(APP, staffMode ? h("button", { class: "btn sm dark", onclick: back }, "Retour") : ""),
     h("main", {}, h("h2", {}, "Vous êtes à la " + nice(table)), nameIn, noteIn, chips, br.el), bar);
   upd();
   listen(collection(db, "menu"), s => { menu = s.docs.map(d => ({ id: d.id, ...d.data() })); br.set(menu); upd(); });
@@ -155,9 +178,9 @@ function orderScreen(table, staffMode, back, code) {
 function track(table, id, code) {
   const st = h("div", { class: "status" }, "Chargement…");
   const lab = { recue: "✅ Commande reçue", cuisine: "👨‍🍳 En cuisine", prete: "🍽️ Prête, le serveur arrive", servie: "Bon appétit ! 🎉" };
-  show(header(BRAND), h("main", {}, h("h2", {}, nice(table)), h("div", { class: "card" }, st),
+  show(header(APP), h("main", {}, h("h2", {}, nice(table)), h("div", { class: "card" }, st),
     h("button", { class: "btn red", onclick: async () => { try { await setDoc(doc(db, "appels", table), { table, code, at: serverTimestamp() }); toast("Le serveur a été prévenu."); } catch (e) { toast(err(e)); } } }, "🔔 Appeler le serveur"),
-    h("button", { class: "btn dark", onclick: () => { localStorage.removeItem("order_" + table); orderScreen(table, false, null, code); } }, "Nouvelle commande")));
+    h("button", { class: "btn dark", onclick: () => { localStorage.removeItem("order_" + table); orderScreen(table, false, null, code); } }, "Nouvelle commande"), installBox()));
   let asked = false, tm;
   const ask = () => { if (asked || reviewDone(table)) return; asked = true; reviewDialog(table, id); };
   unsubs.push(onSnapshot(doc(db, "orders", id), s => {
