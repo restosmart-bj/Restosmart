@@ -1,7 +1,7 @@
 import { auth, db } from "./firebase-config.js";
 import { signInAnonymously, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { collection, doc, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, query, where, writeBatch, serverTimestamp, Timestamp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
-import { SEED, CATS, ACCOMP, INFO } from "./menu-data.js";
+import { SEED, CATS, ACCOMP, INFO, CAT_EMOJI, CAT_IMG, BOISSONS } from "./menu-data.js";
 
 const root = document.getElementById("app");
 const P = new URLSearchParams(location.search);
@@ -38,19 +38,28 @@ const header = (title, right) => h("header", {}, h("b", {}, title), right || "")
 const logoutBtn = () => h("button", { class: "btn sm dark", onclick: () => { localStorage.removeItem("loginAt"); signOut(auth); } }, "Déconnexion");
 const safeImg = u => /^https:\/\//.test(u || "") ? h("img", { src: u, alt: "", loading: "lazy" }) : h("div", { class: "ph" });
 
-// ---------- Menu : tri, affichage, navigation par catégorie ----------
+// ---------- Menu : tri, images, recherche, navigation par catégorie ----------
 function sortMenu(menu) {
   return [...menu].sort((a, b) => {
     const ia = CATS.indexOf(a.cat), ib = CATS.indexOf(b.cat);
     return ((ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib)) || ((a.id.length === 4 ? 0 : 1) - (b.id.length === 4 ? 0 : 1)) || (a.id < b.id ? -1 : 1);
   });
 }
+const norm = s => (s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase(); // "crepe" trouve "Crêpe"
+// Image de secours (aux couleurs de Saveur Express) : utilisée si le plat n'a pas de photo OU si la photo ne charge pas
+const tile = cat => h("div", { class: "ph tile" }, h("span", {}, CAT_EMOJI[cat] || "🍽️"), h("small", {}, BRAND));
+function foodImg(m) {
+  const u = m.photo || CAT_IMG[m.cat] || "";
+  if (!/^https:\/\//.test(u)) return tile(m.cat);
+  const i = h("img", { src: u, alt: m.nom, loading: "lazy" });
+  i.addEventListener("error", () => i.replaceWith(tile(m.cat)));
+  return i;
+}
 function menuNodes(menu, cart, cb) {
   const out = []; let last = null;
   for (const m of sortMenu(menu)) {
     if (m.cat !== last) { out.push(h("h2", {}, m.cat)); last = m.cat; }
-    out.push(h("div", { class: "card item" + (m.dispo ? "" : " off") },
-      m.photo ? safeImg(m.photo) : null,
+    out.push(h("div", { class: "card item" + (m.dispo ? "" : " off") }, foodImg(m),
       h("div", { class: "i" }, h("b", {}, m.nom), m.desc ? h("div", { class: "mut" }, m.desc) : null, h("div", { class: "prix" }, FCFA(m.prix)), m.dispo ? null : h("b", {}, "TERMINÉ")),
       cart && m.dispo ? h("div", { class: "qty" },
         h("button", { onclick: () => { cart[m.id] = Math.max(0, (cart[m.id] || 0) - 1); cb(); } }, "−"),
@@ -60,17 +69,27 @@ function menuNodes(menu, cart, cb) {
   return out;
 }
 function browser(cart, onCart) {
-  let menu = [], sel = "";
-  const pick = h("select", { class: "inp", onchange: () => { sel = pick.value; draw(); } });
+  let menu = [], sel = "", cats = [];
+  const q = h("input", { class: "inp", type: "search", placeholder: "Rechercher un plat... ex: Poulet, Pizza, Jus", oninput: () => draw() });
+  const chipsBox = h("div", { class: "chips" });
   const list = h("div", {}, h("div", { class: "skel" }), h("div", { class: "skel" }));
-  const draw = () => list.replaceChildren(...menuNodes(menu.filter(m => !sel || m.cat === sel), cart, () => { draw(); if (onCart) onCart(); }));
+  const match = m => {
+    const t = norm(q.value.trim());
+    return (!sel || (sel === "Boissons" ? BOISSONS.includes(m.cat) : m.cat === sel)) && (!t || norm(m.nom + " " + (m.desc || "") + " " + m.cat).includes(t));
+  };
+  const draw = () => {
+    const res = menu.filter(match), t = q.value.trim();
+    list.replaceChildren(...(res.length ? menuNodes(res, cart, () => { draw(); if (onCart) onCart(); })
+      : [h("div", { class: "card" }, t ? "Aucun plat trouvé pour '" + t + "'. Essayez 'Poulet' ou 'Pizza'." : "Aucun plat disponible ici.")]));
+  };
+  const drawChips = () => chipsBox.replaceChildren(...["", "Boissons", ...cats].map(c => h("button", { class: "chip" + (sel === c ? " on" : ""), onclick: () => { sel = c; drawChips(); draw(); } }, c || "Tout")));
   return {
-    el: h("div", {}, pick, list),
+    el: h("div", {}, q, chipsBox, list),
     set(m) {
       menu = m;
-      const cats = CATS.filter(c => m.some(x => x.cat === c)).concat([...new Set(m.map(x => x.cat))].filter(c => !CATS.includes(c)));
-      pick.replaceChildren(h("option", { value: "" }, "Toutes les catégories"), ...cats.map(c => h("option", { value: c }, c)));
-      pick.value = cats.includes(sel) ? sel : ""; sel = pick.value; draw();
+      cats = CATS.filter(c => m.some(x => x.cat === c)).concat([...new Set(m.map(x => x.cat))].filter(c => !CATS.includes(c)));
+      if (sel && sel !== "Boissons" && !cats.includes(sel)) sel = "";
+      drawChips(); draw();
     }
   };
 }
@@ -78,6 +97,7 @@ function browser(cart, onCart) {
 // ================= VISITEUR (sans QR Code) : infos + menu en lecture seule =================
 function visitorHome() {
   show(header(BRAND), h("main", {},
+    h("div", { class: "banner" }, "Spécialités Africaines & Fast Food - Porto-Novo, Dowa"),
     h("div", { class: "card hero" }, h("h2", {}, INFO.nom), h("b", {}, INFO.slogan), h("div", { class: "mut" }, INFO.adresse)),
     h("a", { class: "btn", href: "tel:" + INFO.tel }, "📞 Réserver : " + INFO.telAff),
     h("button", { class: "btn dark", onclick: visitorMenu }, "Voir le menu"),
@@ -93,7 +113,7 @@ function visitorMenu() {
 }
 
 // ================= CLIENT & SERVEUR : prise de commande =================
-function orderScreen(table, staffMode, back) {
+function orderScreen(table, staffMode, back, code) {
   let cart = {}, menu = [];
   const nameIn = h("input", { class: "inp", placeholder: "Votre nom (ex : Jean)", maxlength: 30 });
   const noteIn = h("input", { class: "inp", placeholder: "Accompagnement / remarque (facultatif)", maxlength: 100 });
@@ -118,12 +138,12 @@ function orderScreen(table, staffMode, back) {
     const fl = lines.map(m => ({ id: m.id, nom: m.nom, qty: cart[m.id], prix: m.prix }));
     const oref = doc(collection(db, "orders"));
     const b = writeBatch(db);
-    b.set(doc(db, "limits", table), { last: serverTimestamp() }); // anti-spam : 1 commande / 40 s / table
+    b.set(doc(db, "limits", table), staffMode ? { last: serverTimestamp() } : { last: serverTimestamp(), code }); // code du QR vérifié par les règles + anti-spam : 1 commande / 40 s / table
     b.set(oref, { uid: auth.currentUser.uid, table, name, note, items, status: "recue", createdAt: serverTimestamp(), by: staffMode ? "serveur" : "client" });
     b.set(doc(db, "finance", oref.id), { table, total: total(), lines: fl, createdAt: serverTimestamp() });
     try {
       await b.commit();
-      if (staffMode) { toast("Commande envoyée en cuisine."); back(); } else { localStorage.setItem("order_" + table, oref.id); track(table, oref.id); }
+      if (staffMode) { toast("Commande envoyée en cuisine."); back(); } else { localStorage.setItem("order_" + table, oref.id); track(table, oref.id, code); }
     } catch (e) { toast(err(e)); }
   }
   show(header(BRAND, staffMode ? h("button", { class: "btn sm dark", onclick: back }, "Retour") : ""),
@@ -132,19 +152,60 @@ function orderScreen(table, staffMode, back) {
   listen(collection(db, "menu"), s => { menu = s.docs.map(d => ({ id: d.id, ...d.data() })); br.set(menu); upd(); });
 }
 
-function track(table, id) {
+function track(table, id, code) {
   const st = h("div", { class: "status" }, "Chargement…");
   const lab = { recue: "✅ Commande reçue", cuisine: "👨‍🍳 En cuisine", prete: "🍽️ Prête, le serveur arrive", servie: "Bon appétit ! 🎉" };
   show(header(BRAND), h("main", {}, h("h2", {}, nice(table)), h("div", { class: "card" }, st),
-    h("button", { class: "btn red", onclick: async () => { try { await setDoc(doc(db, "appels", table), { table, at: serverTimestamp() }); toast("Le serveur a été prévenu."); } catch (e) { toast(err(e)); } } }, "🔔 Appeler le serveur"),
-    h("button", { class: "btn dark", onclick: () => { localStorage.removeItem("order_" + table); orderScreen(table, false); } }, "Nouvelle commande")));
-  unsubs.push(onSnapshot(doc(db, "orders", id), s => { if (s.exists()) st.textContent = lab[s.data().status] || "…"; }, e => toast(err(e))));
+    h("button", { class: "btn red", onclick: async () => { try { await setDoc(doc(db, "appels", table), { table, code, at: serverTimestamp() }); toast("Le serveur a été prévenu."); } catch (e) { toast(err(e)); } } }, "🔔 Appeler le serveur"),
+    h("button", { class: "btn dark", onclick: () => { localStorage.removeItem("order_" + table); orderScreen(table, false, null, code); } }, "Nouvelle commande")));
+  let asked = false, tm;
+  const ask = () => { if (asked || reviewDone(table)) return; asked = true; reviewDialog(table, id); };
+  unsubs.push(onSnapshot(doc(db, "orders", id), s => {
+    if (!s.exists()) return;
+    const d = s.data(); st.textContent = lab[d.status] || "…";
+    if (d.status === "servie") ask();                      // avis dès que la commande est servie
+    else if (!tm) tm = setTimeout(ask, Math.max(ms(d.createdAt) + 30 * 60000 - Date.now(), 0)); // ou après 30 min
+  }, e => toast(err(e))));
+  unsubs.push(() => clearTimeout(tm));
 }
 
-function clientHome() {
-  if (!/^Table-\d{1,2}$/.test(TABLE)) return show(h("main", {}, h("div", { class: "card" }, "Lien invalide. Scannez le QR Code posé sur votre table.")));
+// ---------- Avis (étoiles) : une seule fois par 24 h et par table ----------
+const reviewDone = table => Date.now() - (+localStorage.getItem("avis_" + table) || 0) < 24 * 3600e3;
+function reviewDialog(table, orderId) {
+  let note = 0;
+  const labels = ["", "Mauvais", "Passable", "Correct", "Bien", "Excellent"];
+  const com = h("input", { class: "inp", placeholder: "Laissez un commentaire (optionnel)", maxlength: 300 });
+  const lab = h("div", { class: "mut" }, "Touchez une étoile (1 = Mauvais, 5 = Excellent)");
+  const stars = h("div", { class: "stars" });
+  const paint = () => stars.replaceChildren(...[1, 2, 3, 4, 5].map(i => h("button", { class: "star" + (i <= note ? " on" : ""), onclick: () => { note = i; lab.textContent = i + "/5 — " + labels[i]; paint(); } }, "★")));
+  paint();
+  const close = () => { localStorage.setItem("avis_" + table, Date.now()); m.remove(); };
+  const m = h("div", { class: "modal" }, h("div", { class: "card", style: "text-align:center" },
+    h("h2", {}, "Merci d'être venu chez " + BRAND + " !"), h("div", {}, "Comment était votre expérience ?"), stars, lab, com,
+    h("button", { class: "btn", onclick: async () => {
+      if (!note) return toast("Touchez une étoile (1 à 5).");
+      if (/[<>]/.test(com.value)) return toast("Le commentaire ne peut pas contenir < ou >.");
+      try { await setDoc(doc(db, "avis", orderId), { note, commentaire: com.value.trim(), table, date: serverTimestamp(), uid: auth.currentUser.uid }); toast("Merci pour votre avis !"); close(); } catch (e) { toast(err(e)); }
+    } }, "Envoyer mon avis"),
+    h("button", { class: "btn grey", onclick: close }, "Plus tard")));
+  document.body.append(m);
+}
+
+// ---------- Accès client : le code du QR est TOUJOURS revérifié dans Firestore ----------
+async function clientHome() {
+  const code = (P.get("code") || "").toUpperCase();
+  const bad = () => show(h("div", { class: "block" }, h("div", { class: "big" }, "⛔"),
+    h("p", {}, "QR Code invalide. Veuillez scanner le vrai QR Code sur votre table ou appelez le serveur."),
+    h("a", { class: "btn", href: "tel:" + INFO.tel }, "Appeler le serveur : " + INFO.telAff)));
+  if (!/^Table-\d{1,2}$/.test(TABLE || "") || !/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code)) return bad();
+  try {
+    // Le document "codes/Table-2_A8K2-X9P4" n'existe que si le code est le bon. Impossible de lister les codes.
+    if (!(await getDoc(doc(db, "codes", TABLE + "_" + code))).exists()) return bad();
+  } catch (e) { toast(err(e)); return bad(); }
+  // Table verrouillée : TABLE et code ne changent plus pendant toute la session (les fonctions ci-dessous les reçoivent en paramètre).
+  // Si l'URL est modifiée à la main, la page se recharge et cette vérification est refaite.
   const id = localStorage.getItem("order_" + TABLE);
-  id ? track(TABLE, id) : orderScreen(TABLE, false);
+  id ? track(TABLE, id, code) : orderScreen(TABLE, false, null, code);
 }
 
 // ================= CONNEXION PERSONNEL =================
@@ -219,12 +280,15 @@ function cuisine() {
   const iv = setInterval(fillOrders, 30000); unsubs.push(() => clearInterval(iv));
 }
 
-// ================= QR CODE (fond blanc + marge obligatoire pour être scannable) =================
-function qrCanvas(t) {
+// ================= QR CODE SIGNÉ (fond blanc + marge obligatoire pour être scannable) =================
+const ALPHA = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // sans 0/O/1/I pour éviter les confusions
+function genCode() { const a = new Uint8Array(8); crypto.getRandomValues(a); const s = [...a].map(x => ALPHA[x % 32]).join(""); return s.slice(0, 4) + "-" + s.slice(4); }
+const qrUrl = (t, code) => baseUrl() + "?table=" + t + "&code=" + code;
+function qrCanvas(t, code) {
   if (typeof QRCode === "undefined") { toast("Le générateur de QR Code n'a pas chargé. Vérifiez internet."); return null; }
   const box = h("div", { style: "position:absolute;left:-9999px" }); document.body.append(box);
-  const q = new QRCode(box, { text: baseUrl() + "?table=" + t, width: 200, height: 200, correctLevel: QRCode.CorrectLevel.M });
-  const m = q._oQRCode, n = m.getModuleCount(), cell = 16, pad = cell * 4, size = n * cell + pad * 2;
+  const q = new QRCode(box, { text: qrUrl(t, code), width: 200, height: 200, correctLevel: QRCode.CorrectLevel.M });
+  const m = q._oQRCode, n = m.getModuleCount(), cell = 14, pad = cell * 4, size = n * cell + pad * 2;
   const c = document.createElement("canvas"); c.width = size; c.height = size + 130;
   const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.fillStyle = "#000";
   for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (m.isDark(r, k)) x.fillRect(pad + k * cell, pad + r * cell, cell, cell);
@@ -233,17 +297,25 @@ function qrCanvas(t) {
   x.fillStyle = "#000"; x.font = "bold 26px Arial"; x.fillText(BRAND, size / 2, size + 112);
   box.remove(); return c;
 }
-function qrDialog(t) {
-  const c = qrCanvas(t); if (!c) return;
-  const url = baseUrl() + "?table=" + t;
+function qrDialog(t, code) {
+  const c = qrCanvas(t, code); if (!c) return;
   const m = h("div", { class: "modal" }, h("div", { class: "card", style: "text-align:center" },
     h("img", { src: c.toDataURL("image/png"), alt: "QR " + t, style: "width:100%;max-width:340px;background:#fff" }),
-    h("div", { class: "mut", style: "word-break:break-all" }, url),
-    h("button", { class: "btn", onclick: () => c.toBlob(b => { const a = h("a", { href: URL.createObjectURL(b), download: "QR-" + t + ".png" }); document.body.append(a); a.click(); a.remove(); }) }, "Télécharger l'image"),
+    h("div", { class: "mut", style: "word-break:break-all" }, qrUrl(t, code)),
+    h("button", { class: "btn", onclick: () => c.toBlob(b => { const a = h("a", { href: URL.createObjectURL(b), download: "QR-" + t + ".png" }); document.body.append(a); a.click(); a.remove(); }) }, "Télécharger le QR Code"),
     h("div", { class: "mut" }, "Si rien ne se télécharge : appuyez longuement sur l'image, puis « Télécharger l'image »."),
-    h("a", { class: "btn dark", href: url, target: "_blank", rel: "noopener" }, "Tester le lien"),
+    h("a", { class: "btn dark", href: qrUrl(t, code), target: "_blank", rel: "noopener" }, "Tester le lien"),
     h("button", { class: "btn grey", onclick: () => m.remove() }, "Fermer")));
   document.body.append(m);
+}
+// Crée / remplace le code secret d'une table (l'ancien QR imprimé cesse de fonctionner)
+async function setCode(t, old) {
+  const code = genCode(), b = writeBatch(db);
+  if (old) b.delete(doc(db, "codes", t + "_" + old));
+  b.set(doc(db, "codes", t + "_" + code), { table: t });
+  b.set(doc(db, "secrets", t), { codeSecret: code });
+  b.set(doc(db, "tables", t), { nom: nice(t), numero: t });
+  await b.commit(); return code;
 }
 
 // ================= PATRON / ADMIN =================
@@ -253,7 +325,7 @@ async function importSeed() {
   try {
     for (let i = 0; i < rows.length; i += 30) {
       const b = writeBatch(db);
-      rows.slice(i, i + 30).forEach(([cat, nom, prix, desc], j) => b.set(doc(db, "menu", "m" + String(i + j + 1).padStart(3, "0")), { nom, prix: parseInt(prix, 10), cat, photo: "", dispo: true, desc: desc || "" }));
+      rows.slice(i, i + 30).forEach(([cat, nom, prix, desc], j) => b.set(doc(db, "menu", "m" + String(i + j + 1).padStart(3, "0")), { nom, prix: parseInt(prix, 10), cat, photo: CAT_IMG[cat] || "", dispo: true, desc: desc || "" }));
       await b.commit();
     }
     toast("Menu importé : " + rows.length + " plats.");
@@ -261,7 +333,7 @@ async function importSeed() {
 }
 
 function admin() {
-  let tab = "dash", fin = [], ord = [], menu = [], tables = [], mf = "";
+  let tab = "dash", fin = [], ord = [], menu = [], tables = [], avis = [], secrets = {}, mf = "";
   const out = h("main", {});
   const tabs = h("div", { class: "tabs" });
   const d0 = new Date(); d0.setHours(0, 0, 0, 0);
@@ -278,57 +350,73 @@ function admin() {
     const done = ord.filter(o => o.readyAt && ms(o.readyAt) >= d0.getTime());
     const avg = done.length ? Math.round(done.reduce((s, o) => s + (ms(o.readyAt) - ms(o.createdAt)), 0) / done.length / 60000) : 0;
     const clients = new Set(ord.filter(o => ms(o.createdAt) >= d0.getTime()).map(o => o.name.toLowerCase())).size;
-    const resume = `📊 ${BRAND} — ${d0.toLocaleDateString("fr-FR")}\nEncaissé aujourd'hui : ${FCFA(sum(today))}\nCommandes : ${today.length}\nClients : ${clients}\nPlat le plus vendu (semaine) : ${top[0] ? top[0][0] : "—"}\nAttente moyenne : ${avg} min\nCette semaine : ${FCFA(sum(fin))}`;
+    const av = a => a.length ? (a.reduce((s, x) => s + x.note, 0) / a.length).toFixed(1) + "/5 (" + a.length + ")" : "—";
+    const avToday = avis.filter(a => ms(a.date) >= d0.getTime());
+    const last5 = [...avis].filter(a => a.commentaire).sort((a, b) => ms(b.date) - ms(a.date)).slice(0, 5);
+    const resume = `📊 ${BRAND} — ${d0.toLocaleDateString("fr-FR")}\nEncaissé aujourd'hui : ${FCFA(sum(today))}\nCommandes : ${today.length}\nClients : ${clients}\nPlat le plus vendu (semaine) : ${top[0] ? top[0][0] : "—"}\nAttente moyenne : ${avg} min\nNote du jour : ${av(avToday)}\nCette semaine : ${FCFA(sum(fin))}`;
     return h("div", {}, h("div", { class: "stats" },
       h("div", { class: "card stat" }, "Aujourd'hui", h("b", {}, FCFA(sum(today)))), h("div", { class: "card stat" }, "Cette semaine", h("b", {}, FCFA(sum(fin)))),
       h("div", { class: "card stat" }, "Commandes", h("b", {}, today.length)), h("div", { class: "card stat" }, "Clients", h("b", {}, clients)),
-      h("div", { class: "card stat" }, "Attente moyenne", h("b", {}, avg + " min"))),
+      h("div", { class: "card stat" }, "Attente moyenne", h("b", {}, avg + " min")),
+      h("div", { class: "card stat" }, "Note du jour", h("b", {}, av(avToday))), h("div", { class: "card stat" }, "Note de la semaine", h("b", {}, av(avis)))),
       h("h2", {}, "Plats les plus vendus (semaine)"),
       ...top.map(([n, q]) => h("div", {}, h("div", {}, n + " : " + q), h("div", { class: "bar", style: "width:" + Math.round(q / max * 100) + "%" }))),
+      h("h2", {}, "Derniers commentaires"),
+      ...(last5.length ? last5.map(a => h("div", { class: "card" }, h("b", {}, "★".repeat(a.note) + "  " + nice(a.table)), h("div", {}, a.commentaire))) : [h("div", { class: "card mut" }, "Aucun commentaire cette semaine.")]),
       h("button", { class: "btn", onclick: () => navigator.clipboard.writeText(resume).then(() => toast("Résumé copié, collez-le dans WhatsApp.")) }, "Résumé de la journée"));
   }
   function menuTab() {
     const nom = h("input", { class: "inp", placeholder: "Nom du plat", maxlength: 40 }), prix = h("input", { class: "inp", type: "number", placeholder: "Prix en FCFA" });
     const cat = h("input", { class: "inp", placeholder: "Catégorie (ex : Poulets)", maxlength: 30, list: "cats" }), dsc = h("input", { class: "inp", placeholder: "Description / ingrédients (facultatif)", maxlength: 200 });
-    const ph = h("input", { class: "inp", placeholder: "Lien https de la photo (facultatif)" });
+    const ph = h("input", { class: "inp", placeholder: "Lien https de l'image (vide = image de la catégorie)" });
+    const cSel = h("input", { class: "inp", placeholder: "Catégorie (ex : Pizzas)", list: "cats" }), cUrl = h("input", { class: "inp", placeholder: "Lien https de l'image" });
     const wrap = p => p.catch(e => toast(err(e)));
     const lb = h("div", {});
-    const fill = () => lb.replaceChildren(...sortMenu(menu).filter(m => m.nom.toLowerCase().includes(mf)).map(m => h("div", { class: "card item" },
+    const fill = () => lb.replaceChildren(...sortMenu(menu).filter(m => norm(m.nom).includes(mf)).map(m => h("div", { class: "card item" }, foodImg(m),
       h("div", { class: "i" }, h("b", {}, m.nom), h("div", { class: "mut" }, m.cat), h("div", { class: "prix" }, FCFA(m.prix))),
       h("button", { class: "btn sm dark", onclick: () => { const v = parseInt(prompt("Nouveau prix en FCFA", m.prix), 10); if (v > 0) wrap(updateDoc(doc(db, "menu", m.id), { prix: v })); } }, "Prix"),
+      h("button", { class: "btn sm dark", onclick: () => { const u = (prompt("Lien https de l'image", m.photo || "") || "").trim(); if (/^https:\/\/.{5,}/.test(u)) wrap(updateDoc(doc(db, "menu", m.id), { photo: u })); else if (u) toast("Le lien doit commencer par https://"); } }, "Image"),
       h("button", { class: "btn sm " + (m.dispo ? "green" : "grey"), onclick: () => wrap(updateDoc(doc(db, "menu", m.id), { dispo: !m.dispo })) }, m.dispo ? "Actif" : "Off"),
       h("button", { class: "btn sm red", onclick: () => confirm("Supprimer " + m.nom + " ?") && wrap(deleteDoc(doc(db, "menu", m.id))) }, "🗑"))));
-    const f = h("input", { class: "inp", placeholder: "Chercher un plat…", value: mf, oninput: () => { mf = f.value.toLowerCase(); fill(); } });
+    const f = h("input", { class: "inp", placeholder: "Chercher un plat…", value: mf, oninput: () => { mf = norm(f.value); fill(); } });
     fill();
     return h("div", {}, h("button", { class: "btn dark", onclick: importSeed }, "Importer le menu " + BRAND),
       h("datalist", { id: "cats" }, CATS.map(c => h("option", { value: c }))),
+      h("h2", {}, "Image d'une catégorie entière"), cSel, cUrl,
+      h("button", { class: "btn dark", onclick: async () => {
+        const c = cSel.value.trim(), u = cUrl.value.trim(), items = menu.filter(m => m.cat === c);
+        if (!items.length) return toast("Catégorie introuvable.");
+        if (!/^https:\/\/.{5,}/.test(u)) return toast("Collez un lien d'image qui commence par https://");
+        try { for (let i = 0; i < items.length; i += 30) { const b = writeBatch(db); items.slice(i, i + 30).forEach(m => b.update(doc(db, "menu", m.id), { photo: u })); await b.commit(); } toast("Image appliquée à " + items.length + " plats."); } catch (e) { toast(err(e)); }
+      } }, "Appliquer à toute la catégorie"),
       h("h2", {}, "Ajouter un plat"), nom, prix, cat, dsc, ph,
       h("button", { class: "btn", onclick: () => {
-        const p = parseInt(prix.value, 10);
+        const p = parseInt(prix.value, 10), u = ph.value.trim();
         if (nom.value.trim().length < 2 || !(p > 0) || !cat.value.trim() || /[<>]/.test(nom.value + cat.value + dsc.value)) return toast("Nom, prix (>0) et catégorie obligatoires, sans < ou >.");
-        wrap(setDoc(doc(collection(db, "menu")), { nom: nom.value.trim(), prix: p, cat: cat.value.trim(), photo: ph.value.trim(), dispo: true, desc: dsc.value.trim() }));
+        if (u && !/^https:\/\/.{5,}/.test(u)) return toast("Le lien de l'image doit commencer par https://");
+        wrap(setDoc(doc(collection(db, "menu")), { nom: nom.value.trim(), prix: p, cat: cat.value.trim(), photo: u || CAT_IMG[cat.value.trim()] || "", dispo: true, desc: dsc.value.trim() }));
       } }, "Ajouter"),
       h("h2", {}, "Menu (" + menu.length + ")"), f, lb);
   }
   function tablesTab() {
     const num = h("input", { class: "inp", type: "number", min: 1, max: 99, placeholder: "Numéro de table (1 à 99)" });
+    const open = async t => { try { qrDialog(t, secrets[t] || await setCode(t)); } catch (e) { toast(err(e)); } };
     return h("div", {}, h("h2", {}, "Créer un QR Code"), num,
-      h("button", { class: "btn", onclick: async () => {
-        const n = parseInt(num.value, 10); if (!(n >= 1 && n <= 99)) return toast("Entrez un numéro entre 1 et 99.");
-        const id = "Table-" + n;
-        try { await setDoc(doc(db, "tables", id), { nom: "Table " + n }); qrDialog(id); } catch (e) { toast(err(e)); }
-      } }, "Créer la table et son QR Code"),
-      h("button", { class: "btn dark", onclick: async () => { const b = writeBatch(db); for (let i = 1; i <= 20; i++) b.set(doc(db, "tables", "Table-" + i), { nom: "Table " + i }); try { await b.commit(); toast("Tables 1 à 20 créées."); } catch (e) { toast(err(e)); } } }, "Créer Tables 1 à 20"),
+      h("button", { class: "btn", onclick: () => { const n = parseInt(num.value, 10); if (!(n >= 1 && n <= 99)) return toast("Entrez un numéro entre 1 et 99."); open("Table-" + n); } }, "Créer la table et son QR Code"),
+      h("button", { class: "btn dark", onclick: async () => { try { for (let i = 1; i <= 20; i++) if (!secrets["Table-" + i]) await setCode("Table-" + i); toast("Tables 1 à 20 prêtes."); } catch (e) { toast(err(e)); } } }, "Créer Tables 1 à 20"),
       h("h2", {}, "Tables existantes"),
-      ...tables.map(t => h("div", { class: "card item" }, h("b", { class: "i" }, nice(t)),
-        h("button", { class: "btn sm", onclick: () => qrDialog(t) }, "QR Code"),
-        h("button", { class: "btn sm red", onclick: () => confirm("Supprimer " + nice(t) + " ?") && deleteDoc(doc(db, "tables", t)).catch(e => toast(err(e))) }, "🗑"))));
+      ...tables.map(t => h("div", { class: "card" }, h("b", {}, nice(t)), h("div", { class: "mut" }, secrets[t] ? "Code secret : " + secrets[t] : "Pas encore de code secret"),
+        h("button", { class: "btn sm", onclick: () => open(t) }, secrets[t] ? "Télécharger le QR Code" : "Activer le QR Code"), " ",
+        secrets[t] ? h("button", { class: "btn sm dark", onclick: async () => { if (!confirm("Régénérer le code de " + nice(t) + " ? L'ancien QR Code imprimé ne marchera plus.")) return; try { qrDialog(t, await setCode(t, secrets[t])); } catch (e) { toast(err(e)); } } }, "Régénérer le code secret") : null, " ",
+        h("button", { class: "btn sm red", onclick: async () => { if (!confirm("Supprimer " + nice(t) + " ?")) return; const b = writeBatch(db); b.delete(doc(db, "tables", t)); b.delete(doc(db, "secrets", t)); if (secrets[t]) b.delete(doc(db, "codes", t + "_" + secrets[t])); try { await b.commit(); } catch (e) { toast(err(e)); } } }, "🗑"))));
   }
   show(header("Patron", logoutBtn()), out);
   listen(query(collection(db, "finance"), where("createdAt", ">=", Timestamp.fromDate(w0))), s => { fin = s.docs.map(d => ({ id: d.id, ...d.data() })); if (tab === "dash") draw(); });
   listen(query(collection(db, "orders"), where("createdAt", ">=", Timestamp.fromDate(w0))), s => { ord = s.docs.map(d => ({ id: d.id, ...d.data() })); if (tab === "dash") draw(); });
+  listen(query(collection(db, "avis"), where("date", ">=", Timestamp.fromDate(w0))), s => { avis = s.docs.map(d => ({ id: d.id, ...d.data() })); if (tab === "dash") draw(); });
   listen(collection(db, "menu"), s => { menu = s.docs.map(d => ({ id: d.id, ...d.data() })); if (tab === "menu") draw(); });
   listen(collection(db, "tables"), s => { tables = s.docs.map(d => d.id).sort((a, b) => parseInt(a.slice(6)) - parseInt(b.slice(6))); if (tab === "tables") draw(); });
+  listen(collection(db, "secrets"), s => { secrets = {}; s.docs.forEach(d => secrets[d.id] = d.data().codeSecret); if (tab === "tables") draw(); });
   draw();
 }
 

@@ -8,6 +8,10 @@ export const INFO = {
 };
 export const ACCOMP = ["Riz blanc", "Riz au gras", "Riz au curry", "Riz créole", "Frite", "Alloco", "Attiéké", "Couscous", "Pâte rouge", "Pâte blanche", "Télibô", "Piron", "Akassa"];
 export const CATS = ["Salades", "Pâtes alimentaires", "Chawarmas", "Burgers", "Paninis", "Pâtisseries", "Crêpes", "Pizzas", "Poulets", "Pintades", "Poissons", "Sauces", "Autres résistances", "Accompagnements payants", "Glaces", "Laits", "Milk-shakes", "Jus de fruits & eaux", "Boissons chaudes", "Boissons glacées", "Consos", "Cocktails alcoolisés", "Cocktails non-alcoolisés", "Vins"];
+export const BOISSONS = ["Laits", "Milk-shakes", "Jus de fruits & eaux", "Boissons chaudes", "Boissons glacées", "Consos", "Cocktails alcoolisés", "Cocktails non-alcoolisés", "Vins"];
+export const CAT_EMOJI = { "Salades": "🥗", "Pâtes alimentaires": "🍝", "Chawarmas": "🌯", "Burgers": "🍔", "Paninis": "🥪", "Pâtisseries": "🥐", "Crêpes": "🥞", "Pizzas": "🍕", "Poulets": "🍗", "Pintades": "🍗", "Poissons": "🐟", "Sauces": "🥘", "Autres résistances": "🍖", "Accompagnements payants": "🍟", "Glaces": "🍦", "Laits": "🥛", "Milk-shakes": "🥤", "Jus de fruits & eaux": "🍹", "Boissons chaudes": "☕", "Boissons glacées": "🍺", "Consos": "🥃", "Cocktails alcoolisés": "🍸", "Cocktails non-alcoolisés": "🍹", "Vins": "🍷" };
+// Image par catégorie (lien https). Vide = tuile Saveur Express. Remplie plus simplement depuis l'appli : Menu > "Image d'une catégorie entière".
+export const CAT_IMG = {};
 export const SEED = `
 Salades|Salade Composée|3000|Laitue, carotte, betterave, concombre, oignon, tomate, oeuf dur
 Salades|Salade d'avocat au crevette|3000|Laitue, avocat, crevette, tomate, oignon, oeuf dur
