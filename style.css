@@ -31,3 +31,10 @@ h2{margin:16px 0 8px}
 #toast{position:fixed;top:70px;left:14px;right:14px;background:var(--n);color:#fff;padding:14px;border-radius:12px;display:none;z-index:9;text-align:center}
 .status{text-align:center;font-size:22px;font-weight:800;padding:20px}
 .mut{color:#777;font-size:14px}
+a.btn{text-align:center;text-decoration:none}
+a.mut{display:block;text-align:center;margin:14px 0;color:#777}
+.hero{text-align:center;background:var(--n);color:#fff}.hero h2{color:var(--o);margin-top:4px}.hero .mut{color:#ccc;margin-top:6px}
+.row{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid #eee}
+.chips{display:flex;gap:6px;overflow-x:auto;padding:4px 0 8px}.chip{flex:none;border:0;border-radius:20px;padding:8px 12px;background:#ffe3cf;color:#a84300;font-weight:700}
+select.inp{font-weight:700}
+.modal{position:fixed;inset:0;background:#000b;z-index:20;overflow:auto;padding:14px}
