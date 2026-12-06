@@ -1,0 +1,192 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signed() { return request.auth != null; }
+    function isStaffAuth() { return signed() && request.auth.token.firebase.sign_in_provider == 'password'; }
+    function me() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    // Un compte désactivé (actif == false) perd TOUS ses droits immédiatement
+    function actif() { return me().get('actif', true) == true; }
+    function staff() { return isStaffAuth() && me().role in ['serveur', 'cuisinier', 'admin'] && actif(); }
+    function admin() { return isStaffAuth() && me().role == 'admin' && actif(); }
+    function cook()  { return isStaffAuth() && me().role in ['cuisinier', 'admin'] && actif(); }
+    function ops()   { return isStaffAuth() && me().role in ['serveur', 'cuisinier', 'admin'] && actif(); }
+    function noHtml(s) { return !s.matches('.*[<>].*'); }
+
+    // ---- Menu
+    function menuOk(m) {
+      return m.keys().hasOnly(['nom', 'prix', 'cat', 'photo', 'dispo', 'desc'])
+        && m.nom is string && m.nom.size() >= 2 && m.nom.size() <= 40 && noHtml(m.nom)
+        && m.prix is int && m.prix > 0 && m.prix <= 1000000
+        && m.cat is string && m.cat.size() <= 30 && noHtml(m.cat)
+        && m.photo is string && m.photo.size() <= 500 && (m.photo == '' || m.photo.matches('https://.*'))
+        && m.dispo is bool
+        && (!m.keys().hasAny(['desc']) || (m.desc is string && m.desc.size() <= 200 && noHtml(m.desc)));
+    }
+    match /menu/{id} {
+      allow read: if signed();
+      allow create: if admin() && menuOk(request.resource.data);
+      allow update: if (admin() && menuOk(request.resource.data))
+        || (cook() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['dispo'])
+            && request.resource.data.dispo is bool);
+      allow delete: if admin();
+    }
+
+    // ---- Lignes de commande : le plat doit exister, être disponible, avec le bon nom (7 plats différents max)
+    function itemOk(x) {
+      let m = get(/databases/$(database)/documents/menu/$(x.id)).data;
+      return x.keys().hasOnly(['id', 'nom', 'qty'])
+        && x.qty is int && x.qty >= 1 && x.qty <= 20
+        && m.dispo == true && m.nom == x.nom;
+    }
+    function itemAt(l, i) { return l.size() <= i || itemOk(l[i]); }
+    function itemsOk(l) {
+      return l is list && l.size() >= 1 && l.size() <= 7
+        && itemAt(l,0) && itemAt(l,1) && itemAt(l,2) && itemAt(l,3) && itemAt(l,4) && itemAt(l,5) && itemAt(l,6);
+    }
+    function orderOk(o) {
+      return o.keys().hasOnly(['uid', 'table', 'name', 'note', 'items', 'status', 'createdAt', 'by'])
+        && o.uid == request.auth.uid
+        && o.status == 'recue' && o.createdAt == request.time
+        && o.by in ['client', 'serveur']
+        && (!o.keys().hasAny(['note']) || (o.note is string && o.note.size() <= 100 && noHtml(o.note)))
+        && o.name is string && o.name.size() >= 2 && o.name.size() <= 30 && noHtml(o.name)
+        && o.table is string && o.table.matches('Table-[0-9]{1,2}')
+        && itemsOk(o.items)
+        && getAfter(/databases/$(database)/documents/limits/$(o.table)).data.last == request.time;
+    }
+
+    // ---- Tables (personnel seulement)
+    match /tables/{id} {
+      allow read: if staff();
+      allow create, update: if admin() && id.matches('Table-[0-9]{1,2}')
+        && request.resource.data.keys().hasOnly(['nom', 'numero']);
+      allow delete: if admin();
+    }
+    match /secrets/{id} {
+      allow read, delete: if admin();
+      allow create, update: if admin() && id.matches('Table-[0-9]{1,2}')
+        && request.resource.data.keys().hasOnly(['codeSecret'])
+        && request.resource.data.codeSecret.matches('[A-Z0-9]{4}-[A-Z0-9]{4}');
+    }
+    // Vérification du QR Code : on ne peut que LIRE un document dont on connaît déjà le nom exact "Table-2_A8K2-X9P4"
+    match /codes/{id} {
+      allow get: if signed();
+      allow list: if false;
+      allow create, update: if admin() && id.matches('Table-[0-9]{1,2}_[A-Z0-9]{4}-[A-Z0-9]{4}')
+        && request.resource.data.keys().hasOnly(['table']);
+      allow delete: if admin();
+    }
+
+    // ---- Commandes : AUCUN prix ici. Le client ne lit que SA commande (get par ID).
+    match /orders/{id} {
+      allow get: if signed() && (resource.data.uid == request.auth.uid || staff());
+      allow list: if staff();
+      allow create: if signed() && orderOk(request.resource.data);
+      allow update: if ops()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'startedAt', 'readyAt', 'servedAt'])
+        && request.resource.data.status in ['cuisine', 'prete', 'servie'];
+      allow delete: if admin();
+    }
+
+    // ---- Finance : lue par la caisse et le patron ; les prix sont comparés au menu en base
+    function finAt(f, o, i) {
+      return f.lines.size() <= i || (
+        f.lines[i].keys().hasOnly(['id', 'nom', 'qty', 'prix'])
+        && f.lines[i].id == o.items[i].id && f.lines[i].qty == o.items[i].qty && f.lines[i].nom == o.items[i].nom
+        && f.lines[i].prix == get(/databases/$(database)/documents/menu/$(f.lines[i].id)).data.prix);
+    }
+    function sumAt(f, i) { return f.lines.size() > i ? f.lines[i].prix * f.lines[i].qty : 0; }
+    match /finance/{id} {
+      allow read: if admin();
+      allow create: if signed() && request.resource.data.keys().hasOnly(['table', 'total', 'lines', 'createdAt'])
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.lines is list
+        && request.resource.data.lines.size() == getAfter(/databases/$(database)/documents/orders/$(id)).data.items.size()
+        && request.resource.data.table == getAfter(/databases/$(database)/documents/orders/$(id)).data.table
+        && request.resource.data.total > 0
+        && request.resource.data.total == sumAt(request.resource.data,0) + sumAt(request.resource.data,1) + sumAt(request.resource.data,2)
+                                        + sumAt(request.resource.data,3) + sumAt(request.resource.data,4) + sumAt(request.resource.data,5)
+                                        + sumAt(request.resource.data,6)
+        && finAt(request.resource.data, getAfter(/databases/$(database)/documents/orders/$(id)).data, 0)
+        && finAt(request.resource.data, getAfter(/databases/$(database)/documents/orders/$(id)).data, 1)
+        && finAt(request.resource.data, getAfter(/databases/$(database)/documents/orders/$(id)).data, 2)
+        && finAt(request.resource.data, getAfter(/databases/$(database)/documents/orders/$(id)).data, 3)
+        && finAt(request.resource.data, getAfter(/databases/$(database)/documents/orders/$(id)).data, 4)
+        && finAt(request.resource.data, getAfter(/databases/$(database)/documents/orders/$(id)).data, 5)
+        && finAt(request.resource.data, getAfter(/databases/$(database)/documents/orders/$(id)).data, 6);
+      allow update, delete: if false;
+    }
+
+    // ---- Anti-spam + preuve du QR Code : 1 commande / 40 s / table, avec le bon code de SA table
+    match /limits/{t} {
+      allow create, update: if signed() && request.resource.data.keys().hasOnly(['last', 'code'])
+        && request.resource.data.last == request.time
+        && (resource == null || request.time > resource.data.last + duration.value(40, 's'))
+        && ((request.resource.data.keys().hasAny(['code'])
+              && exists(/databases/$(database)/documents/codes/$(t + '_' + request.resource.data.code)))
+            || staff());
+      allow read, delete: if false;
+    }
+    match /appels/{t} {
+      allow create, update: if signed() && request.resource.data.keys().hasOnly(['table', 'code', 'at'])
+        && request.resource.data.table == t && request.resource.data.at == request.time
+        && exists(/databases/$(database)/documents/codes/$(t + '_' + request.resource.data.code));
+      allow read, delete: if staff();
+    }
+
+    // ---- Avis : un par commande, pour SA table ; seul le patron les lit
+    match /avis/{id} {
+      allow read, delete: if admin();
+      allow create: if signed() && request.resource.data.keys().hasOnly(['note', 'commentaire', 'table', 'date', 'uid'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.note is int && request.resource.data.note >= 1 && request.resource.data.note <= 5
+        && request.resource.data.commentaire is string && request.resource.data.commentaire.size() <= 300 && noHtml(request.resource.data.commentaire)
+        && request.resource.data.date == request.time
+        && get(/databases/$(database)/documents/orders/$(id)).data.uid == request.auth.uid
+        && get(/databases/$(database)/documents/orders/$(id)).data.table == request.resource.data.table;
+      allow update: if false;
+    }
+
+    // ---- Réservations : le client crée (en attente d'avance), seul le patron confirme / annule
+    match /reservations/{id} {
+      allow read, delete: if admin();
+      allow create: if signed() && id.matches('RSV-[A-Z0-9]{4}')
+        && request.resource.data.keys().hasOnly(['code', 'uid', 'nom', 'whatsapp', 'personnes', 'date', 'heure', 'table', 'statut', 'createdAt'])
+        && request.resource.data.code == id && request.resource.data.uid == request.auth.uid
+        && request.resource.data.statut == 'en_attente' && request.resource.data.createdAt == request.time
+        && request.resource.data.nom is string && request.resource.data.nom.size() >= 2 && request.resource.data.nom.size() <= 30 && noHtml(request.resource.data.nom)
+        && request.resource.data.whatsapp is string && request.resource.data.whatsapp.matches('[0-9]{8,15}')
+        && request.resource.data.personnes is int && request.resource.data.personnes >= 1 && request.resource.data.personnes <= 30
+        && request.resource.data.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') && request.resource.data.heure.matches('[0-9]{2}:[0-9]{2}')
+        && (request.resource.data.table == '' || request.resource.data.table.matches('Table-[0-9]{1,2}'))
+        && getAfter(/databases/$(database)/documents/rlimits/$(request.auth.uid)).data.last == request.time;
+      allow update: if admin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['statut'])
+        && request.resource.data.statut in ['confirmee', 'annulee'];
+    }
+    match /rlimits/{uid} {
+      allow create, update: if signed() && request.auth.uid == uid && request.resource.data.keys().hasOnly(['last'])
+        && request.resource.data.last == request.time
+        && (resource == null || request.time > resource.data.last + duration.value(60, 's'));
+      allow read, delete: if false;
+    }
+
+    // ---- Personnel : rôles créés par le patron seulement ; chacun peut juste valider son changement de mot de passe
+    function userOk(m) {
+      return m.keys().hasOnly(['role', 'nom', 'prenom', 'whatsapp', 'email', 'actif', 'mustChange', 'restaurant'])
+        && m.role in ['admin', 'serveur', 'cuisinier']
+        && (!m.keys().hasAny(['actif']) || m.actif is bool)
+        && (!m.keys().hasAny(['mustChange']) || m.mustChange is bool);
+    }
+    match /users/{uid} {
+      allow get: if signed() && request.auth.uid == uid;
+      allow read: if admin();
+      allow create, update: if admin() && userOk(request.resource.data);
+      allow update: if signed() && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['mustChange'])
+        && request.resource.data.mustChange == false;
+      allow delete: if false;
+    }
+  }
+}

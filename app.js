@@ -2,6 +2,7 @@ import { auth, db } from "./firebase-config.js";
 import { signInAnonymously, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { collection, doc, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, query, where, writeBatch, serverTimestamp, Timestamp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 import { SEED, CATS, ACCOMP, INFO, CAT_EMOJI, CAT_IMG, BOISSONS } from "./menu-data.js";
+import { signInStaff, createStaff, changeMyPassword, ROLES, digits } from "./staff.js";
 
 const root = document.getElementById("app");
 const P = new URLSearchParams(location.search);
@@ -27,15 +28,15 @@ function h(tag, attrs = {}, ...kids) {
 }
 function show(...n) { unsubs.forEach(f => f()); unsubs = []; root.replaceChildren(...n); }
 function listen(q, cb) { unsubs.push(onSnapshot(q, cb, e => toast(err(e)))); }
-function toast(m) { const t = document.getElementById("toast"); t.textContent = m; t.style.display = "block"; setTimeout(() => t.style.display = "none", 4000); }
+function toast(m, bad) { const t = document.getElementById("toast"); t.textContent = m; t.className = bad ? "bad" : ""; t.style.display = "block"; setTimeout(() => t.style.display = "none", bad ? 6000 : 4000); }
 function err(e) {
   const c = e.code || "";
   if (c.includes("permission")) return "Action refusée. Vérifiez que le plat est disponible ou attendez quelques secondes.";
-  if (c.includes("wrong-password") || c.includes("invalid-credential") || c.includes("user-not-found")) return "Email ou mot de passe incorrect.";
+  if (c.includes("wrong-password") || c.includes("invalid-credential") || c.includes("user-not-found")) return "Accès refusé.";
   if (c.includes("network")) return "Pas de connexion internet. Réessayez.";
   return "Une erreur est survenue. Réessayez.";
 }
-const header = (title, right) => h("header", {}, h("b", {}, title), right || "");
+const header = (title, right) => h("header", {}, h("div", { class: "hb" }, h("img", { class: "hl", src: "icons/icon-192.png", alt: "", onerror: e => { e.target.style.display = "none"; } }), h("b", {}, title)), right || "");
 const logoutBtn = () => h("button", { class: "btn sm dark", onclick: () => { localStorage.removeItem("loginAt"); signOut(auth); } }, "Déconnexion");
 const safeImg = u => /^https:\/\//.test(u || "") ? h("img", { src: u, alt: "", loading: "lazy" }) : h("div", { class: "ph" });
 
@@ -117,12 +118,13 @@ addEventListener("offline", () => toast("Pas de connexion, vérifiez votre conne
 
 // ================= VISITEUR (sans QR Code) : infos + menu en lecture seule =================
 function visitorHome() {
-  show(header(APP), h("main", {},
+  show(header(BRAND), h("main", {},
     h("div", { class: "logoBox" }, h("img", { class: "logo", src: "icons/icon-192.png", alt: APP, onerror: e => { e.target.style.display = "none"; } }), h("b", {}, APP), h("small", {}, "Pour Saveur Express - Porto-Novo, Dowa")),
     h("div", { class: "banner" }, "Spécialités Africaines & Fast Food - Porto-Novo, Dowa"),
     h("div", { class: "card hero" }, h("h2", {}, INFO.nom), h("b", {}, INFO.slogan), h("div", { class: "mut" }, INFO.adresse)),
     h("a", { class: "btn", href: "tel:" + INFO.tel }, "📞 Réserver : " + INFO.telAff),
     h("button", { class: "btn dark", onclick: visitorMenu }, "Voir le menu"),
+    h("button", { class: "btn", onclick: reservationScreen }, "📅 Réserver une table"),
     h("h2", {}, "Horaires"),
     h("div", { class: "card" }, INFO.horaires.map(([j, hh]) => h("div", { class: "row" }, h("span", {}, j), h("b", {}, hh)))),
     h("div", { class: "card mut" }, "Vous êtes au restaurant ? Scannez le QR Code posé sur votre table pour commander. Facebook : " + INFO.facebook),
@@ -131,13 +133,56 @@ function visitorHome() {
 }
 function visitorMenu() {
   const br = browser(null);
-  show(header(APP, h("button", { class: "btn sm dark", onclick: visitorHome }, "Retour")), h("main", {}, h("h2", {}, "Notre menu"), br.el));
+  show(header(BRAND, h("button", { class: "btn sm dark", onclick: visitorHome }, "Retour")), h("main", {}, h("h2", {}, "Notre menu"), br.el));
   listen(collection(db, "menu"), s => br.set(s.docs.map(d => ({ id: d.id, ...d.data() }))));
+}
+
+// ================= PAIEMENT, CONFIRMATION, RÉSERVATION =================
+function busyBox(msg) {
+  const m = h("div", { class: "modal center" }, h("div", { class: "spin" }), h("b", { class: "white" }, msg));
+  document.body.append(m); return () => m.remove();
+}
+function successBox(titre, recap, texte, boutons) {
+  const m = h("div", { class: "modal full" }, h("div", { class: "okbox" }, h("div", { class: "check" }, "✓"), h("h1", {}, titre),
+    h("div", { class: "card recap" }, recap), texte, ...boutons(() => m.remove())));
+  document.body.append(m); return m;
+}
+function confirmScreen(r, code) {
+  const hh = r.heure.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  successBox("Commande envoyée ! Merci !", [h("b", {}, r.numero), h("div", {}, nice(r.table)), ...r.lines.map(l => h("div", {}, l.qty + " × " + l.nom)), h("div", { class: "prix" }, "Total : " + FCFA(r.total)), h("div", { class: "mut" }, "Envoyée à " + hh)],
+    h("p", { class: "msg" }, "Votre commande est arrivée en cuisine."),
+    close => [h("button", { class: "btn", onclick: () => { close(); track(r.table, r.id, code); } }, "Suivre ma commande"), h("button", { class: "btn dark", onclick: () => close() }, "Retourner au menu")]);
+}
+async function reservationScreen() {
+  const nom = h("input", { class: "inp", placeholder: "Votre nom", maxlength: 30 }), wa = h("input", { class: "inp", type: "tel", placeholder: "Votre numéro WhatsApp (ex : 0146506870)" });
+  const pers = h("input", { class: "inp", type: "number", min: 1, max: 30, value: 2 }), date = h("input", { class: "inp", type: "date" }), heure = h("input", { class: "inp", type: "time" });
+  const tb = h("input", { class: "inp", type: "number", min: 1, max: 99, placeholder: "Table souhaitée (numéro, facultatif)" });
+  let busy = false;
+  show(header(BRAND, h("button", { class: "btn sm dark", onclick: visitorHome }, "Retour")), h("main", {}, h("h2", {}, "Réserver une table"),
+    nom, wa, h("label", { class: "mut" }, "Nombre de personnes"), pers, h("label", { class: "mut" }, "Date"), date, h("label", { class: "mut" }, "Heure"), heure, tb,
+    h("button", { class: "btn big", onclick: async () => {
+      if (busy) return;
+      const w = digits(wa.value), np = parseInt(pers.value, 10), n = parseInt(tb.value, 10);
+      if (nom.value.trim().length < 2 || /[<>]/.test(nom.value)) return toast("Écrivez votre nom (2 à 30 lettres).", true);
+      if (w.length < 8 || w.length > 15) return toast("Numéro WhatsApp invalide.", true);
+      if (!(np >= 1 && np <= 30) || !date.value || !heure.value) return toast("Remplissez le nombre de personnes, la date et l'heure.", true);
+      busy = true; const stop = busyBox("Envoi en cours...");
+      const code = "RSV-" + genCode().slice(0, 4);
+      try {
+        const b = writeBatch(db);
+        b.set(doc(db, "rlimits", auth.currentUser.uid), { last: serverTimestamp() });
+        b.set(doc(db, "reservations", code), { code, uid: auth.currentUser.uid, nom: nom.value.trim(), whatsapp: w, personnes: np, date: date.value, heure: heure.value, table: n >= 1 ? "Table-" + n : "", statut: "en_attente", createdAt: serverTimestamp() });
+        await b.commit(); stop(); busy = false;
+        successBox("Réservation envoyée !", [h("b", {}, "Code : " + code), h("div", {}, n >= 1 ? nice("Table-" + n) : "Table : au choix du restaurant"), h("div", {}, new Date(date.value).toLocaleDateString("fr-FR") + " à " + heure.value), h("div", {}, np + " personne(s)")],
+          h("p", { class: "msg" }, "Le restaurant vous confirmera votre réservation par WhatsApp. Gardez votre code."),
+          close => [h("button", { class: "btn", onclick: () => { close(); visitorHome(); } }, "Terminer")]);
+      } catch (e) { stop(); busy = false; toast("Échec d'envoi, réessayez.", true); }
+    } }, "Réserver")));
 }
 
 // ================= CLIENT & SERVEUR : prise de commande =================
 function orderScreen(table, staffMode, back, code) {
-  let cart = {}, menu = [];
+  let cart = {}, menu = [], sending = false;
   const nameIn = h("input", { class: "inp", placeholder: "Votre nom (ex : Jean)", maxlength: 30 });
   const noteIn = h("input", { class: "inp", placeholder: "Accompagnement / remarque (facultatif)", maxlength: 100 });
   const chips = h("div", { class: "chips" }, ACCOMP.map(a => h("button", { class: "chip", onclick: () => { const v = noteIn.value ? noteIn.value + ", " + a : a; noteIn.value = v.slice(0, 100); } }, a)));
@@ -146,10 +191,11 @@ function orderScreen(table, staffMode, back, code) {
   const upd = () => {
     const n = Object.values(cart).reduce((a, b) => a + b, 0);
     bar.replaceChildren(h("div", { class: "mut" }, n + " article(s) · " + FCFA(total()) + " (le prix final est calculé par le système)"),
-      h("button", { class: "btn", onclick: send }, "Envoyer ma commande"));
+      h("button", sending ? { class: "btn big", disabled: "", onclick: send } : { class: "btn big", onclick: send }, sending ? "Envoi en cours..." : "Commander"));
   };
   const br = browser(cart, upd);
   async function send() {
+    if (sending) return;                                   // anti double-clic
     const name = nameIn.value.trim(), note = noteIn.value.trim();
     if (name.length < 2 || name.length > 30 || /[<>]/.test(name + note)) return toast("Écrivez votre nom (2 à 30 lettres, sans < ou >).");
     const lines = menu.filter(m => cart[m.id] > 0 && m.dispo);
@@ -159,17 +205,28 @@ function orderScreen(table, staffMode, back, code) {
     // données (menu) par les règles Firestore, qui REJETTENT la commande si le total ou un prix ne correspond pas.
     const items = lines.map(m => ({ id: m.id, nom: m.nom, qty: cart[m.id] }));
     const fl = lines.map(m => ({ id: m.id, nom: m.nom, qty: cart[m.id], prix: m.prix }));
+    const tot = total();
+    sending = true; upd();
+    const stop = busyBox("Envoi en cours...");
     const oref = doc(collection(db, "orders"));
-    const b = writeBatch(db);
-    b.set(doc(db, "limits", table), staffMode ? { last: serverTimestamp() } : { last: serverTimestamp(), code }); // code du QR vérifié par les règles + anti-spam : 1 commande / 40 s / table
-    b.set(oref, { uid: auth.currentUser.uid, table, name, note, items, status: "recue", createdAt: serverTimestamp(), by: staffMode ? "serveur" : "client" });
-    b.set(doc(db, "finance", oref.id), { table, total: total(), lines: fl, createdAt: serverTimestamp() });
     try {
+      const b = writeBatch(db);
+      b.set(doc(db, "limits", table), staffMode ? { last: serverTimestamp() } : { last: serverTimestamp(), code }); // code du QR + anti-spam
+      b.set(oref, { uid: auth.currentUser.uid, table, name, note, items, status: "recue", createdAt: serverTimestamp(), by: staffMode ? "serveur" : "client" });
+      b.set(doc(db, "finance", oref.id), { table, total: tot, lines: fl, createdAt: serverTimestamp() });
       await b.commit();
-      if (staffMode) { toast("Commande envoyée en cuisine."); back(); } else { localStorage.setItem("order_" + table, oref.id); track(table, oref.id, code); }
-    } catch (e) { toast(err(e)); }
+      stop(); sending = false;
+      const recap = { id: oref.id, numero: "#SE-" + oref.id.slice(-4).toUpperCase(), table, lines: lines.map(m => ({ nom: m.nom, qty: cart[m.id] })), total: tot, heure: new Date() };
+      Object.keys(cart).forEach(k => delete cart[k]);       // panier VIDÉ seulement après confirmation du serveur
+      upd(); br.set(menu);
+      if (staffMode) { toast("Commande envoyée en cuisine."); back(); }
+      else { localStorage.setItem("order_" + table, oref.id); confirmScreen(recap, code); }
+    } catch (e) {
+      stop(); sending = false; upd();                        // panier CONSERVÉ
+      toast("Échec d'envoi, réessayez.", true);
+    }
   }
-  show(header(APP, staffMode ? h("button", { class: "btn sm dark", onclick: back }, "Retour") : ""),
+  show(header(BRAND, staffMode ? h("button", { class: "btn sm dark", onclick: back }, "Retour") : ""),
     h("main", {}, h("h2", {}, "Vous êtes à la " + nice(table)), nameIn, noteIn, chips, br.el), bar);
   upd();
   listen(collection(db, "menu"), s => { menu = s.docs.map(d => ({ id: d.id, ...d.data() })); br.set(menu); upd(); });
@@ -178,7 +235,7 @@ function orderScreen(table, staffMode, back, code) {
 function track(table, id, code) {
   const st = h("div", { class: "status" }, "Chargement…");
   const lab = { recue: "✅ Commande reçue", cuisine: "👨‍🍳 En cuisine", prete: "🍽️ Prête, le serveur arrive", servie: "Bon appétit ! 🎉" };
-  show(header(APP), h("main", {}, h("h2", {}, nice(table)), h("div", { class: "card" }, st),
+  show(header(BRAND), h("main", {}, h("h2", {}, nice(table)), h("div", { class: "card" }, st),
     h("button", { class: "btn red", onclick: async () => { try { await setDoc(doc(db, "appels", table), { table, code, at: serverTimestamp() }); toast("Le serveur a été prévenu."); } catch (e) { toast(err(e)); } } }, "🔔 Appeler le serveur"),
     h("button", { class: "btn dark", onclick: () => { localStorage.removeItem("order_" + table); orderScreen(table, false, null, code); } }, "Nouvelle commande"), installBox()));
   let asked = false, tm;
@@ -233,22 +290,38 @@ async function clientHome() {
 
 // ================= CONNEXION PERSONNEL =================
 function login() {
-  const em = h("input", { class: "inp", type: "email", placeholder: "Email", autocomplete: "username" });
-  const pw = h("input", { class: "inp", type: "password", placeholder: "Mot de passe (8 caractères min.)", autocomplete: "current-password" });
-  show(header("Connexion personnel"), h("main", {}, h("h2", {}, "Connexion du personnel"), em, pw,
+  const em = h("input", { class: "inp", type: "text", placeholder: "Email ou numéro WhatsApp", autocomplete: "username" });
+  const pw = h("input", { class: "inp", type: "password", placeholder: "Mot de passe", autocomplete: "current-password" });
+  show(header("Connexion du personnel"), h("main", {}, h("h2", {}, "Accès du personnel"), em, pw,
     h("button", { class: "btn", onclick: async () => {
-      if (pw.value.length < 8) return toast("Le mot de passe doit avoir au moins 8 caractères.");
-      try { await signInWithEmailAndPassword(auth, em.value.trim(), pw.value); localStorage.setItem("loginAt", Date.now()); } catch (e) { toast(err(e)); }
+      if (!em.value.trim() || pw.value.length < 8) return toast("Accès refusé.", true);
+      try { await signInStaff(em.value, pw.value); localStorage.setItem("loginAt", Date.now()); } catch (e) { toast(err(e), true); }
     } }, "Se connecter"), h("a", { class: "mut", href: "./" }, "← Retour au site")));
 }
-
+function changePwScreen() {
+  const a = h("input", { class: "inp", type: "password", placeholder: "Nouveau mot de passe (8 caractères min.)" }), b = h("input", { class: "inp", type: "password", placeholder: "Confirmez le mot de passe" });
+  show(header("Nouveau mot de passe", logoutBtn()), h("main", {}, h("div", { class: "card" }, "Première connexion : choisissez votre mot de passe personnel."), a, b,
+    h("button", { class: "btn", onclick: async () => {
+      if (a.value.length < 8) return toast("8 caractères minimum.", true); if (a.value !== b.value) return toast("Les deux mots de passe sont différents.", true);
+      try { await changeMyPassword(a.value); await updateDoc(doc(db, "users", auth.currentUser.uid), { mustChange: false }); toast("Mot de passe changé."); route(auth.currentUser); }
+      catch (e) { if ((e.code || "").includes("recent")) { toast("Reconnectez-vous puis réessayez.", true); signOut(auth); } else toast(err(e), true); }
+    } }, "Enregistrer")));
+}
+let watchUser = null;
 async function route(user) {
   const s = await getDoc(doc(db, "users", user.uid));
-  const role = s.exists() ? s.data().role : null;
-  if (role === "serveur") return serveur();
-  if (role === "cuisinier") return cuisine();
-  if (role === "admin") return P.has("table") ? clientHome() : admin();
-  toast(s.exists() ? "Le champ « role » de ce compte est absent ou mal écrit (espace en trop ?)." : "Aucun document « users » ne correspond à ce compte (ID différent de l'UID)."); signOut(auth);
+  const u = s.exists() ? s.data() : null;
+  if (!u || !ROLES[u.role] || u.actif === false) {
+    toast(!u ? "Accès refusé. Aucun document « users » pour ce compte." : !ROLES[u.role] ? "Accès refusé. Le champ « role » est absent ou mal écrit." : "Accès refusé. Compte désactivé.", true);
+    localStorage.removeItem("loginAt"); return signOut(auth);
+  }
+  // désactivation par le patron : la session est coupée immédiatement
+  if (watchUser) watchUser();
+  watchUser = onSnapshot(doc(db, "users", user.uid), d => { if (!d.exists() || d.data().actif === false) { toast("Accès refusé. Compte désactivé.", true); localStorage.removeItem("loginAt"); signOut(auth); } }, () => {});
+  if (u.mustChange === true) return changePwScreen();
+  if (u.role === "serveur") return serveur();
+  if (u.role === "cuisinier") return cuisine();
+  return P.has("table") ? clientHome() : admin();
 }
 
 // ================= SERVEUR =================
@@ -356,19 +429,20 @@ async function importSeed() {
 }
 
 function admin() {
-  let tab = "dash", fin = [], ord = [], menu = [], tables = [], avis = [], secrets = {}, mf = "";
+  let tab = "dash", fin = [], ord = [], menu = [], tables = [], avis = [], secrets = {}, mf = "", staff = [], resas = [];
   const out = h("main", {});
   const tabs = h("div", { class: "tabs" });
   const d0 = new Date(); d0.setHours(0, 0, 0, 0);
   const w0 = new Date(d0); w0.setDate(d0.getDate() - ((d0.getDay() + 6) % 7));
   const draw = () => {
-    tabs.replaceChildren(...[["dash", "Tableau de bord"], ["menu", "Menu"], ["tables", "Tables / QR"]].map(([k, l]) => h("button", { class: tab === k ? "on" : "", onclick: () => { tab = k; draw(); } }, l)));
-    out.replaceChildren(tabs, tab === "dash" ? dash() : tab === "menu" ? menuTab() : tablesTab());
+    tabs.replaceChildren(...[["dash", "Tableau de bord"], ["menu", "Menu"], ["tables", "Tables / QR"], ["staff", "Personnel"], ["resa", "Réservations"]].map(([k, l]) => h("button", { class: tab === k ? "on" : "", onclick: () => { tab = k; draw(); } }, l)));
+    out.replaceChildren(tabs, tab === "dash" ? dash() : tab === "menu" ? menuTab() : tab === "tables" ? tablesTab() : tab === "staff" ? staffTab() : resaTab());
   };
   function dash() {
-    const today = fin.filter(f => ms(f.createdAt) >= d0.getTime());
+    const paid = fin;
+    const today = paid.filter(f => ms(f.createdAt) >= d0.getTime());
     const sum = a => a.reduce((s, f) => s + f.total, 0);
-    const cnt = {}; fin.forEach(f => f.lines.forEach(l => cnt[l.nom] = (cnt[l.nom] || 0) + l.qty));
+    const cnt = {}; paid.forEach(f => f.lines.forEach(l => cnt[l.nom] = (cnt[l.nom] || 0) + l.qty));
     const top = Object.entries(cnt).sort((a, b) => b[1] - a[1]).slice(0, 5), max = top[0] ? top[0][1] : 1;
     const done = ord.filter(o => o.readyAt && ms(o.readyAt) >= d0.getTime());
     const avg = done.length ? Math.round(done.reduce((s, o) => s + (ms(o.readyAt) - ms(o.createdAt)), 0) / done.length / 60000) : 0;
@@ -376,9 +450,9 @@ function admin() {
     const av = a => a.length ? (a.reduce((s, x) => s + x.note, 0) / a.length).toFixed(1) + "/5 (" + a.length + ")" : "—";
     const avToday = avis.filter(a => ms(a.date) >= d0.getTime());
     const last5 = [...avis].filter(a => a.commentaire).sort((a, b) => ms(b.date) - ms(a.date)).slice(0, 5);
-    const resume = `📊 ${BRAND} — ${d0.toLocaleDateString("fr-FR")}\nEncaissé aujourd'hui : ${FCFA(sum(today))}\nCommandes : ${today.length}\nClients : ${clients}\nPlat le plus vendu (semaine) : ${top[0] ? top[0][0] : "—"}\nAttente moyenne : ${avg} min\nNote du jour : ${av(avToday)}\nCette semaine : ${FCFA(sum(fin))}`;
+    const resume = `📊 ${BRAND} — ${d0.toLocaleDateString("fr-FR")}\nVentes aujourd'hui : ${FCFA(sum(today))}\nCommandes : ${today.length}\nClients : ${clients}\nPlat le plus vendu (semaine) : ${top[0] ? top[0][0] : "—"}\nAttente moyenne : ${avg} min\nNote du jour : ${av(avToday)}\nCette semaine : ${FCFA(sum(paid))}`;
     return h("div", {}, h("div", { class: "stats" },
-      h("div", { class: "card stat" }, "Aujourd'hui", h("b", {}, FCFA(sum(today)))), h("div", { class: "card stat" }, "Cette semaine", h("b", {}, FCFA(sum(fin)))),
+      h("div", { class: "card stat" }, "Aujourd'hui", h("b", {}, FCFA(sum(today)))), h("div", { class: "card stat" }, "Cette semaine", h("b", {}, FCFA(sum(paid)))),
       h("div", { class: "card stat" }, "Commandes", h("b", {}, today.length)), h("div", { class: "card stat" }, "Clients", h("b", {}, clients)),
       h("div", { class: "card stat" }, "Attente moyenne", h("b", {}, avg + " min")),
       h("div", { class: "card stat" }, "Note du jour", h("b", {}, av(avToday))), h("div", { class: "card stat" }, "Note de la semaine", h("b", {}, av(avis)))),
@@ -433,6 +507,37 @@ function admin() {
         secrets[t] ? h("button", { class: "btn sm dark", onclick: async () => { if (!confirm("Régénérer le code de " + nice(t) + " ? L'ancien QR Code imprimé ne marchera plus.")) return; try { qrDialog(t, await setCode(t, secrets[t])); } catch (e) { toast(err(e)); } } }, "Régénérer le code secret") : null, " ",
         h("button", { class: "btn sm red", onclick: async () => { if (!confirm("Supprimer " + nice(t) + " ?")) return; const b = writeBatch(db); b.delete(doc(db, "tables", t)); b.delete(doc(db, "secrets", t)); if (secrets[t]) b.delete(doc(db, "codes", t + "_" + secrets[t])); try { await b.commit(); } catch (e) { toast(err(e)); } } }, "🗑"))));
   }
+  function staffTab() {
+    const nom = h("input", { class: "inp", placeholder: "Nom", maxlength: 30 }), pre = h("input", { class: "inp", placeholder: "Prénom", maxlength: 30 });
+    const role = h("select", { class: "inp" }, Object.entries(ROLES).map(([k, v]) => h("option", { value: k }, v)));
+    const wa = h("input", { class: "inp", type: "tel", placeholder: "WhatsApp (sert d'identifiant de connexion)" });
+    const em = h("input", { class: "inp", type: "email", placeholder: "Email (facultatif)" }), pw = h("input", { class: "inp", type: "text", placeholder: "Mot de passe temporaire (8 caractères min.)" });
+    return h("div", {}, h("h2", {}, "Ajouter un membre"), nom, pre, role, wa, em, pw,
+      h("button", { class: "btn", onclick: async () => {
+        const w = digits(wa.value);
+        if (nom.value.trim().length < 2 || pre.value.trim().length < 2 || /[<>]/.test(nom.value + pre.value)) return toast("Nom et prénom obligatoires.", true);
+        if (w.length < 8 || w.length > 15) return toast("Numéro WhatsApp invalide.", true);
+        if (pw.value.length < 8) return toast("Mot de passe temporaire : 8 caractères minimum.", true);
+        try {
+          const { uid, login } = await createStaff({ email: em.value, whatsapp: w, password: pw.value });
+          await setDoc(doc(db, "users", uid), { role: role.value, nom: nom.value.trim(), prenom: pre.value.trim(), whatsapp: w, email: login, actif: true, mustChange: true, restaurant: BRAND });
+          toast("Membre ajouté. Identifiant : " + login + ". Il choisira son mot de passe à sa 1re connexion."); [nom, pre, wa, em, pw].forEach(i => i.value = "");
+        } catch (e) { toast((e.code || "").includes("email-already") ? "Ce membre existe déjà." : err(e), true); }
+      } }, "+ Ajouter un membre"),
+      h("h2", {}, "Personnel (" + staff.length + ")"),
+      ...staff.map(u => h("div", { class: "card" }, h("b", {}, ((u.prenom || "") + " " + (u.nom || "")).trim() + " — " + (ROLES[u.role] || "?")),
+        h("div", { class: "mut" }, (u.whatsapp || "") + (u.email ? " · " + u.email : "") + (u.actif === false ? " · DÉSACTIVÉ" : "")),
+        u.id === auth.currentUser.uid ? null : h("button", { class: "btn sm " + (u.actif === false ? "green" : "red"), onclick: () => updateDoc(doc(db, "users", u.id), { actif: u.actif === false }).catch(e => toast(err(e), true)) }, u.actif === false ? "Réactiver" : "Désactiver"))));
+  }
+  function resaTab() {
+    const list = [...resas].sort((a, b) => (a.date + a.heure) < (b.date + b.heure) ? -1 : 1);
+    return h("div", {}, h("h2", {}, "Réservations (" + resas.length + ")"),
+      ...list.map(r => h("div", { class: "card" }, h("b", {}, r.code + " · " + r.nom + " · " + r.personnes + " pers."), h("div", {}, new Date(r.date).toLocaleDateString("fr-FR") + " à " + r.heure + (r.table ? " · " + nice(r.table) : "")),
+        h("div", { class: "prix" }, { en_attente: "À confirmer", confirmee: "Confirmée ✅", annulee: "Annulée" }[r.statut]),
+        h("a", { class: "btn sm dark", href: "https://wa.me/" + r.whatsapp, target: "_blank", rel: "noopener" }, "WhatsApp"), " ",
+        r.statut === "confirmee" ? null : h("button", { class: "btn sm green", onclick: () => updateDoc(doc(db, "reservations", r.id), { statut: "confirmee" }).catch(e => toast(err(e), true)) }, "Confirmer"), " ",
+        r.statut === "annulee" ? null : h("button", { class: "btn sm red", onclick: () => updateDoc(doc(db, "reservations", r.id), { statut: "annulee" }).catch(e => toast(err(e), true)) }, "Annuler"))));
+  }
   show(header("Patron", logoutBtn()), out);
   listen(query(collection(db, "finance"), where("createdAt", ">=", Timestamp.fromDate(w0))), s => { fin = s.docs.map(d => ({ id: d.id, ...d.data() })); if (tab === "dash") draw(); });
   listen(query(collection(db, "orders"), where("createdAt", ">=", Timestamp.fromDate(w0))), s => { ord = s.docs.map(d => ({ id: d.id, ...d.data() })); if (tab === "dash") draw(); });
@@ -440,6 +545,8 @@ function admin() {
   listen(collection(db, "menu"), s => { menu = s.docs.map(d => ({ id: d.id, ...d.data() })); if (tab === "menu") draw(); });
   listen(collection(db, "tables"), s => { tables = s.docs.map(d => d.id).sort((a, b) => parseInt(a.slice(6)) - parseInt(b.slice(6))); if (tab === "tables") draw(); });
   listen(collection(db, "secrets"), s => { secrets = {}; s.docs.forEach(d => secrets[d.id] = d.data().codeSecret); if (tab === "tables") draw(); });
+  listen(collection(db, "users"), s => { staff = s.docs.map(d => ({ id: d.id, ...d.data() })); if (tab === "staff") draw(); });
+  listen(collection(db, "reservations"), s => { resas = s.docs.map(d => ({ id: d.id, ...d.data() })); if (tab === "resa") draw(); });
   draw();
 }
 
@@ -451,7 +558,7 @@ onAuthStateChanged(auth, async user => {
     if (user && !user.isAnonymous && t && Date.now() - t > 12 * 3600e3) { localStorage.removeItem("loginAt"); return signOut(auth); }
     if (user && !user.isAnonymous) return route(user);
     if (TABLE) { if (!user) await signInAnonymously(auth); return clientHome(); }
-    if (P.has("admin") || P.has("staff")) return login();
+    if (P.has("admin") || P.has("staff") || document.body.hasAttribute("data-staff")) return login();
     if (!user) await signInAnonymously(auth);
     visitorHome();
   } catch (e) { toast(err(e)); }
