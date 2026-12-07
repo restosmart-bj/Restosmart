@@ -10,7 +10,7 @@
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#FFFFFF",
-  "theme_color": "#FF6B00",
+  "theme_color": "#FFFFFF",
   "categories": ["food", "shopping"],
   "launch_handler": { "client_mode": "navigate-existing" },
   "icons": [

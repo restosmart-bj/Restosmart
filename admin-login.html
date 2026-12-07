@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#FFFFFF">
+<meta name="description" content="Commandez sans appeler le serveur - Pour Saveur Express, Porto-Novo, Dowa">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="RestoSmart">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<title>Connexion du personnel</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-staff>
+<!-- Écran de chargement : logo officiel + nom, remplacé dès que l'appli est prête -->
+<div id="app"><div class="splash"><img src="icons/icon-192.png" alt="RestoSmart" width="120" height="120" onerror="this.style.display='none'"><b>RestoSmart</b><small>Pour Saveur Express - Porto-Novo, Dowa</small></div></div>
+<div id="toast" role="alert"></div>
+<script>
+// Détection de l'installation Android : le navigateur nous prévient quand l'appli est installable
+window.deferredPrompt = null;
+addEventListener("beforeinstallprompt", e => { e.preventDefault(); window.deferredPrompt = e; dispatchEvent(new Event("installable")); });
+addEventListener("appinstalled", () => { window.deferredPrompt = null; dispatchEvent(new Event("installable")); });
+if ("serviceWorker" in navigator) addEventListener("load", () => navigator.serviceWorker.register("service-worker.js").catch(() => {}));
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

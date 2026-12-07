@@ -36,7 +36,16 @@ function err(e) {
   if (c.includes("network")) return "Pas de connexion internet. Réessayez.";
   return "Une erreur est survenue. Réessayez.";
 }
-const header = (title, right) => h("header", {}, h("div", { class: "hb" }, h("img", { class: "hl", src: "icons/icon-192.png", alt: "", onerror: e => { e.target.style.display = "none"; } }), h("b", {}, title)), right || "");
+const ICONS = { cart: '<circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/>',
+  phone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>' };
+// icônes fixes (texte écrit dans le code, jamais des données de clients)
+const svgIcon = k => { const d = document.createElement("span"); d.className = "svg"; d.innerHTML = '<svg viewBox="0 0 24 24">' + ICONS[k] + "</svg>"; return d; };
+const phoneLink = () => h("a", { class: "ic", href: "tel:" + INFO.tel, "aria-label": "Téléphone" }, svgIcon("phone"));
+// En-tête FIXE (il ne défile pas) : 64 px, logo 40 px + nom en bleu à gauche, icônes à droite
+const header = (title, right, banner) => h("div", { class: "hw" + (banner ? " hb2" : "") }, h("div", { class: "hdr" },
+  h("header", {}, h("div", { class: "hb" }, h("img", { class: "hl", src: "icons/icon-192.png", alt: "", onerror: e => { e.target.style.display = "none"; } }), h("b", {}, title)), h("div", { class: "hr" }, right || "")),
+  banner ? h("div", { class: "ban" }, "Spécialités Africaines & Fast Food - Porto-Novo, Dowa") : null));
 const logoutBtn = () => h("button", { class: "btn sm dark", onclick: () => { localStorage.removeItem("loginAt"); signOut(auth); } }, "Déconnexion");
 const safeImg = u => /^https:\/\//.test(u || "") ? h("img", { src: u, alt: "", loading: "lazy" }) : h("div", { class: "ph" });
 
@@ -66,8 +75,7 @@ function menuNodes(menu, cart, cb) {
     out.push(h("div", { class: "card item" + (m.dispo ? "" : " off") }, foodImg(m),
       h("div", { class: "i" }, h("b", {}, m.nom), m.desc ? h("div", { class: "mut" }, m.desc) : null, h("div", { class: "prix" }, FCFA(m.prix)), m.dispo ? null : h("b", {}, "TERMINÉ")),
       cart && m.dispo ? h("div", { class: "qty" },
-        h("button", { onclick: () => { cart[m.id] = Math.max(0, (cart[m.id] || 0) - 1); cb(); } }, "−"),
-        h("b", {}, cart[m.id] || 0),
+        ...(cart[m.id] > 0 ? [h("button", { onclick: () => { cart[m.id] = Math.max(0, (cart[m.id] || 0) - 1); cb(); } }, "−"), h("b", {}, cart[m.id])] : []),
         h("button", { onclick: () => { cart[m.id] = Math.min(20, (cart[m.id] || 0) + 1); cb(); } }, "+")) : null));
   }
   return out;
@@ -86,7 +94,7 @@ function browser(cart, onCart) {
     list.replaceChildren(...(res.length ? menuNodes(res, cart, () => { draw(); if (onCart) onCart(); })
       : [h("div", { class: "card" }, t ? "Aucun plat trouvé pour '" + t + "'. Essayez 'Poulet' ou 'Pizza'." : "Aucun plat disponible ici.")]));
   };
-  const drawChips = () => chipsBox.replaceChildren(...["", "Boissons", ...cats].map(c => h("button", { class: "chip" + (sel === c ? " on" : ""), onclick: () => { sel = c; drawChips(); draw(); } }, c || "Tout")));
+  const drawChips = () => chipsBox.replaceChildren(...["", "Boissons", ...cats].map(c => h("button", { class: "chip" + (sel === c ? " on" : ""), onclick: () => { sel = c; drawChips(); draw(); } }, c || "Tous")));
   return {
     el: h("div", {}, q, chipsBox, list),
     set(m) {
@@ -105,11 +113,11 @@ function installBox() {
   const draw = () => {
     box.replaceChildren();
     if (standalone()) return;                       // déjà installée : on cache le bouton
-    if (window.deferredPrompt) box.append(h("button", { class: "btn", onclick: async () => {
+    if (window.deferredPrompt) box.append(h("button", { class: "lnk", onclick: async () => {
       const p = window.deferredPrompt; if (!p) return; p.prompt(); try { await p.userChoice; } catch (e) {} window.deferredPrompt = null; draw();
-    } }, "📲 Installer l'appli RestoSmart sur votre téléphone"));
-    else if (/iphone|ipad|ipod/i.test(navigator.userAgent)) box.append(h("div", { class: "card mut" }, "Sur iPhone : Cliquez sur Partager > Sur l'écran d'accueil"));
-    else if (/android/i.test(navigator.userAgent)) box.append(h("div", { class: "card mut" }, "Pour installer l'appli : menu ⋮ du navigateur > Installer l'application."));
+    } }, "Installer l'appli sur votre téléphone"));
+    else if (/iphone|ipad|ipod/i.test(navigator.userAgent)) box.append(h("p", { class: "mut sm" }, "Sur iPhone : Cliquez sur Partager > Sur l'écran d'accueil"));
+    else if (/android/i.test(navigator.userAgent)) box.append(h("p", { class: "mut sm" }, "Pour installer l'appli : menu ⋮ du navigateur > Installer l'application."));
   };
   draw(); addEventListener("installable", draw);
   return box;
@@ -118,22 +126,20 @@ addEventListener("offline", () => toast("Pas de connexion, vérifiez votre conne
 
 // ================= VISITEUR (sans QR Code) : infos + menu en lecture seule =================
 function visitorHome() {
-  show(header(BRAND), h("main", {},
-    h("div", { class: "logoBox" }, h("img", { class: "logo", src: "icons/icon-192.png", alt: APP, onerror: e => { e.target.style.display = "none"; } }), h("b", {}, APP), h("small", {}, "Pour Saveur Express - Porto-Novo, Dowa")),
-    h("div", { class: "banner" }, "Spécialités Africaines & Fast Food - Porto-Novo, Dowa"),
-    h("div", { class: "card hero" }, h("h2", {}, INFO.nom), h("b", {}, INFO.slogan), h("div", { class: "mut" }, INFO.adresse)),
-    h("a", { class: "btn", href: "tel:" + INFO.tel }, "📞 Réserver : " + INFO.telAff),
-    h("button", { class: "btn dark", onclick: visitorMenu }, "Voir le menu"),
-    h("button", { class: "btn", onclick: reservationScreen }, "📅 Réserver une table"),
-    h("h2", {}, "Horaires"),
-    h("div", { class: "card" }, INFO.horaires.map(([j, hh]) => h("div", { class: "row" }, h("span", {}, j), h("b", {}, hh)))),
-    h("div", { class: "card mut" }, "Vous êtes au restaurant ? Scannez le QR Code posé sur votre table pour commander. Facebook : " + INFO.facebook),
-    installBox(),
-    h("a", { class: "mut", href: "?staff" }, "Accès personnel")));
+  show(header(BRAND, phoneLink(), true), h("main", {},
+    h("button", { class: "btn main", onclick: visitorMenu }, "Voir le menu"),
+    h("button", { class: "btn out", onclick: reservationScreen }, "Réserver une table"),
+    h("a", { class: "tel", href: "tel:" + INFO.tel }, svgIcon("phone"), "Réserver : " + INFO.telAff),
+    h("div", { class: "card" }, h("h2", { class: "ttl" }, svgIcon("clock"), "Horaires"),
+      h("div", { class: "row" }, h("span", {}, "Lun - Ven"), h("b", {}, INFO.horaires[0][1].replace(" à ", " - "))),
+      h("div", { class: "row" }, h("span", {}, "Sam - Dim"), h("b", {}, INFO.horaires[5][1].replace(" à ", " - "))),
+      h("div", { class: "mut sm" }, INFO.adresse)),
+    h("p", { class: "mut" }, "Vous êtes au restaurant ? Scannez le QR Code posé sur votre table pour commander."),
+    installBox(), h("a", { class: "mut sm", href: "?staff" }, "Accès personnel")));
 }
 function visitorMenu() {
   const br = browser(null);
-  show(header(BRAND, h("button", { class: "btn sm dark", onclick: visitorHome }, "Retour")), h("main", {}, h("h2", {}, "Notre menu"), br.el));
+  show(header(BRAND, [phoneLink(), h("button", { class: "btn sm dark", onclick: visitorHome }, "Retour")]), h("main", {}, h("h2", {}, "Notre menu"), br.el));
   listen(collection(db, "menu"), s => br.set(s.docs.map(d => ({ id: d.id, ...d.data() }))));
 }
 
@@ -186,12 +192,13 @@ function orderScreen(table, staffMode, back, code) {
   const nameIn = h("input", { class: "inp", placeholder: "Votre nom (ex : Jean)", maxlength: 30 });
   const noteIn = h("input", { class: "inp", placeholder: "Accompagnement / remarque (facultatif)", maxlength: 100 });
   const chips = h("div", { class: "chips" }, ACCOMP.map(a => h("button", { class: "chip", onclick: () => { const v = noteIn.value ? noteIn.value + ", " + a : a; noteIn.value = v.slice(0, 100); } }, a)));
-  const bar = h("div", { class: "cartbar" });
+  const bar = h("div", { class: "cartbar" }), cnt = h("span", { class: "cnt" }, "0");
   const total = () => menu.reduce((s, m) => s + (cart[m.id] || 0) * m.prix, 0);
   const upd = () => {
     const n = Object.values(cart).reduce((a, b) => a + b, 0);
-    bar.replaceChildren(h("div", { class: "mut" }, n + " article(s) · " + FCFA(total()) + " (le prix final est calculé par le système)"),
-      h("button", sending ? { class: "btn big", disabled: "", onclick: send } : { class: "btn big", onclick: send }, sending ? "Envoi en cours..." : "Commander"));
+    cnt.textContent = n; cnt.style.display = n ? "" : "none";
+    const label = sending ? "Envoi en cours..." : n ? "Commander (" + n + " article" + (n > 1 ? "s" : "") + ") · " + FCFA(total()) : "Commander";
+    bar.replaceChildren(h("button", sending ? { class: "btn big", disabled: "", onclick: send } : { class: "btn big", onclick: send }, label));
   };
   const br = browser(cart, upd);
   async function send() {
@@ -226,7 +233,7 @@ function orderScreen(table, staffMode, back, code) {
       toast("Échec d'envoi, réessayez.", true);
     }
   }
-  show(header(BRAND, staffMode ? h("button", { class: "btn sm dark", onclick: back }, "Retour") : ""),
+  show(header(BRAND, staffMode ? h("button", { class: "btn sm dark", onclick: back }, "Retour") : [h("button", { class: "ic", "aria-label": "Panier", onclick: () => nameIn.scrollIntoView({ behavior: "smooth", block: "center" }) }, svgIcon("cart"), cnt), phoneLink()]),
     h("main", {}, h("h2", {}, "Vous êtes à la " + nice(table)), nameIn, noteIn, chips, br.el), bar);
   upd();
   listen(collection(db, "menu"), s => { menu = s.docs.map(d => ({ id: d.id, ...d.data() })); br.set(menu); upd(); });
