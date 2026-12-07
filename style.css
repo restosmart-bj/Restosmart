@@ -124,3 +124,5 @@ a.tel{display:flex;align-items:center;justify-content:center;gap:8px;color:#0A2A
 .inp{border-color:#DDE3F2}
 .ttl{font-size:20px}
 .cartbar .btn{font-size:16px;padding:16px 10px}
+.ban{font-size:clamp(11px,3.5vw,14px)}
+a.tel{font-size:clamp(14px,4.3vw,18px);white-space:nowrap}

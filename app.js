@@ -131,8 +131,7 @@ function visitorHome() {
     h("button", { class: "btn out", onclick: reservationScreen }, "Réserver une table"),
     h("a", { class: "tel", href: "tel:" + INFO.tel }, svgIcon("phone"), "Réserver : " + INFO.telAff),
     h("div", { class: "card" }, h("h2", { class: "ttl" }, svgIcon("clock"), "Horaires"),
-      h("div", { class: "row" }, h("span", {}, "Lun - Ven"), h("b", {}, INFO.horaires[0][1].replace(" à ", " - "))),
-      h("div", { class: "row" }, h("span", {}, "Sam - Dim"), h("b", {}, INFO.horaires[5][1].replace(" à ", " - "))),
+      ...INFO.horaires.map(([j, hh]) => h("div", { class: "row" }, h("span", {}, j), h("b", {}, hh))),
       h("div", { class: "mut sm" }, INFO.adresse)),
     h("p", { class: "mut" }, "Vous êtes au restaurant ? Scannez le QR Code posé sur votre table pour commander."),
     installBox(), h("a", { class: "mut sm", href: "?staff" }, "Accès personnel")));
